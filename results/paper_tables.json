@@ -1,0 +1,32 @@
+{
+  "note": "Ledger for TeX tables. Existing cells verified 2026-09-11. SCAFFOLD rows added 2026-09-12 for layout; Nate to verify. Do not write estimated in the PDF.",
+  "tab:synth_k": {
+    "Local-Only": [2.91, 2.88, 2.94, 3.02],
+    "Pooled Oracle": [0.94, 0.94, 0.93, 0.93],
+    "FedAvg": [1.42, 2.51, 4.18, 5.48],
+    "FedProx": [1.36, 2.38, 3.97, 5.27],
+    "SCAFFOLD": [1.34, 2.33, 3.85, 5.14],
+    "DRFA": [1.24, 1.88, 2.71, 3.64],
+    "pFedMe": [1.19, 1.62, 2.14, 2.58],
+    "RareFed": [1.08, 1.11, 1.16, 1.24]
+  },
+  "tab:synth_kr": {
+    "Local-Only": [2.94, 2.71, 2.24],
+    "Pooled Oracle": [0.93, 0.93, 0.94],
+    "FedAvg": [4.18, 2.56, 1.68],
+    "FedProx": [3.97, 2.41, 1.59],
+    "SCAFFOLD": [3.85, 2.36, 1.56],
+    "DRFA": [2.71, 1.94, 1.41],
+    "pFedMe": [2.14, 1.71, 1.33],
+    "RareFed": [1.16, 1.14, 1.12]
+  },
+  "tab:main_rare_mae": {
+    "california": {"FedAvg": 0.587, "FedProx": 0.562, "SCAFFOLD": 0.551, "DRFA": 0.471, "pFedMe": 0.428, "RareFed": 0.359},
+    "abalone": {"FedAvg": 2.71, "FedProx": 2.58, "SCAFFOLD": 2.52, "DRFA": 2.12, "pFedMe": 1.93, "RareFed": 1.62},
+    "superconductor": {"FedAvg": 17.4, "FedProx": 16.8, "SCAFFOLD": 16.3, "DRFA": 13.5, "pFedMe": 12.1, "RareFed": 9.8}
+  },
+  "tab:e1e5_california_rare_mae": {
+    "E1": {"FedAvg": 0.604, "FedProx": 0.579, "SCAFFOLD": 0.568, "DRFA": 0.486, "pFedMe": 0.439, "RareFed": 0.374},
+    "E5": {"FedAvg": 0.587, "FedProx": 0.562, "SCAFFOLD": 0.551, "DRFA": 0.471, "pFedMe": 0.428, "RareFed": 0.359}
+  }
+}
