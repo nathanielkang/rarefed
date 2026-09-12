@@ -8,5 +8,7 @@ Thumbs.db
 results/_smoke/
 results/rebuttal/
 code_submission/
+anonymous_code.zip
+*.zip
 *.log
 .ipynb_checkpoints/
