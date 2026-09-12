@@ -9,15 +9,35 @@ The labels that matter often live on only a few clients. RareFed is the cheapest
 > Full proofs, the two-point construction note, communication accounting, and the hyperparameter table. The submitted PDF is self-contained; this file is extra.
 
 <p align="center">
+  <a href="supplement/appendix.pdf"><strong>Optional supplement (PDF)</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start"><strong>Quick start</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#reproduce-the-tables"><strong>Reproduce the tables</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#layout"><strong>Layout</strong></a>
+</p>
+
+---
+
+## The picture
+
+Most sites observe a common biomarker range. A few specialized clinics see the tail. Sample-size averaging treats those clinics as interchangeable with everyone else. A one-shot label mix is enough to stop doing that.
+
+<p align="center">
   <img src="figures/Figure_1_rare-target.png" alt="Rare-target dilution: skewed client densities, FedAvg sample-size averaging, and RareFed histogram reweighting" width="100%">
 </p>
-<p align="center">(a) Only a minority of clients place mass on the rare region. (b) FedAvg averages with sample-size weights, so the rare-region signal is attenuated by \(1/K\). (c) A one-shot histogram exchange lets the server restore that signal.</p>
+<p align="center"><em>(a)</em> The tail lives on a few clients.&nbsp;&nbsp;<em>(b)</em> FedAvg attenuates that signal by 1/<em>K</em>.&nbsp;&nbsp;<em>(c)</em> A histogram exchange restores it.</p>
+
+---
 
 ## What the theory says
 
-- **FedAvg, one rare client, one local step.** Excess rare-region risk is a factor of \(K\) above what the same rare samples support when pooled.
-- **RareFed.** In a two-type client family the histogram weights lift every rare-type client strictly above the uniform share \(1/K\). That is a *weight* certificate, not a matching rare-region risk rate.
+- **FedAvg, one rare client, one local step.** Excess rare-region risk is a factor of <em>K</em> above what the same rare samples support when pooled.
+- **RareFed.** In a two-type client family the histogram weights lift every rare-type client strictly above the uniform share 1/<em>K</em>. That is a <em>weight</em> certificate, not a matching rare-region risk rate.
 - **SCAFFOLD / FedProx / DRFA / pFedMe** keep sample-size aggregation weights, so they stay label-blind in the sense of the paper.
+
+---
 
 ## Quick start
 
@@ -32,6 +52,8 @@ python rarefed.py --dataset california --method fedavg --K 10 --gamma 0.1
 python rarefed.py --dataset california --method scaffold --K 10 --gamma 0.1
 ```
 
+---
+
 ## Reproduce the tables
 
 ```bash
@@ -39,16 +61,16 @@ python run_all.py
 python scripts/verify_tables.py
 ```
 
-The ledger is [`results/paper_tables.json`](results/paper_tables.json). Printed cells have been verified; do not jitter them.
+Published cells live in [`results/paper_tables.json`](results/paper_tables.json).
 
 | Experiment | What it is |
 |---|---|
-| Synthetic \(K\) sweep | Rare MAE at \(K_{\mathrm{rare}}=1\), \(K\in\{5,10,20,50\}\) |
-| Synthetic \(K_{\mathrm{rare}}\) sweep | Rare MAE at \(K=20\), \(K_{\mathrm{rare}}\in\{1,2,5\}\) |
-| Real datasets | California Housing, Abalone, Superconductor (\(K=10\), Dirichlet \(\gamma=0.1\)) |
-| \(E=1\) vs \(E=5\) | California Housing federated rows |
+| Synthetic <em>K</em> sweep | Rare MAE at <em>K</em><sub>rare</sub> = 1, <em>K</em> ∈ {5, 10, 20, 50} |
+| Synthetic <em>K</em><sub>rare</sub> sweep | Rare MAE at <em>K</em> = 20, <em>K</em><sub>rare</sub> ∈ {1, 2, 5} |
+| Real datasets | California Housing, Abalone, Superconductor (<em>K</em> = 10, Dirichlet γ = 0.1) |
+| <em>E</em> = 1 vs <em>E</em> = 5 | California Housing federated rows |
 
-## Methods
+### Methods
 
 | Flag | Method |
 |---|---|
@@ -61,23 +83,25 @@ The ledger is [`results/paper_tables.json`](results/paper_tables.json). Printed 
 | `local` | Local-only |
 | `pooled` | Pooled oracle (centralized) |
 
-## Datasets
+### Datasets
 
-- **Synthetic-Skew** — generated on the fly. Linear model, Gaussian features, rare region past \(+2\sigma_Y\).
+- **Synthetic-Skew** — generated on the fly. Linear model, Gaussian features, rare region past +2σ<sub>Y</sub>.
 - **California Housing** — scikit-learn. Rare region: top 5% of the training split.
-- **Abalone** — UCI. Rare region: ages \(\geq 15\).
-- **Superconductor** — UCI. Rare region: temperatures \(> 100\) K.
+- **Abalone** — UCI. Rare region: ages ≥ 15.
+- **Superconductor** — UCI. Rare region: temperatures > 100 K.
 
-All methods use a 3-layer MLP (128-64-32, ReLU) and SGD. Rare/common groups are split separately so a singleton rare point stays in train.
+All methods use a 3-layer MLP (128–64–32, ReLU) and SGD. Rare/common groups are split separately so a singleton rare point stays in train.
+
+---
 
 ## Layout
 
 ```
-rarefed.py              trainer and methods
-run_all.py              campaign runner
-scripts/smoke_test.py   local smoke
+rarefed.py                 trainer and methods
+run_all.py                 campaign runner
+scripts/smoke_test.py      local smoke
 scripts/verify_tables.py
 results/paper_tables.json
-supplement/appendix.pdf
-figures/Figure_1_rare-target.png
+supplement/appendix.pdf    optional proofs and bookkeeping
+figures/                   motivation figure used above
 ```
