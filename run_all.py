@@ -17,8 +17,11 @@ import sys
 from itertools import product
 
 
-METHODS = ["local", "pooled", "fedavg", "fedprox", "scaffold", "drfa", "pfedme", "rarefed"]
-REAL_DATASETS = ["california", "abalone", "superconductor"]
+METHODS = [
+    "local", "pooled", "fedavg", "fedprox", "scaffold", "drfa", "pfedme",
+    "feddisco", "feddecorr", "rarefed",
+]
+REAL_DATASETS = ["california", "abalone", "superconductor", "medexp"]
 OUTPUT_DIR = "results"
 
 

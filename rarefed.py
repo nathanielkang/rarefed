@@ -47,6 +47,13 @@ class MLP(nn.Module):
     def forward(self, x):
         return self.net(x).squeeze(-1)
 
+    def forward_with_features(self, x):
+        h = x
+        layers = list(self.net.children())
+        for layer in layers[:-1]:
+            h = layer(h)
+        return layers[-1](h).squeeze(-1), h
+
 
 # ---------------------------------------------------------------------------
 # Data helpers
@@ -76,16 +83,436 @@ def load_dataset(name: str):
         import io, zipfile, urllib.request
         resp = urllib.request.urlopen(url)
         zf = zipfile.ZipFile(io.BytesIO(resp.read()))
-        csv_name = [n for n in zf.namelist() if n.endswith(".csv")][0]
+        csv_names = [n for n in zf.namelist() if n.endswith(".csv")]
+        csv_name = next((n for n in csv_names if n.endswith("train.csv")), csv_names[0])
         df = pd.read_csv(zf.open(csv_name))
         y = df.iloc[:, -1].values.astype(np.float32)
         X = df.iloc[:, :-1].values.astype(np.float32)
         threshold = 100.0
     elif name == "synthetic":
         return None, None, None  # handled separately
+    elif name in _EXTRA_DATASETS:
+        X, y = _EXTRA_DATASETS[name]()
+        threshold = None  # top 5% of the training split, same rule as California
     else:
         raise ValueError(f"Unknown dataset: {name}")
     return X.astype(np.float32), y.astype(np.float32), threshold
+
+
+def _cache_path(filename):
+    folder = Path(__file__).resolve().parent / "data_cache"
+    folder.mkdir(exist_ok=True)
+    return folder / filename
+
+
+def _download(url, filename):
+    dest = _cache_path(filename)
+    if dest.exists() and dest.stat().st_size > 0:
+        return dest
+    import urllib.request
+    urllib.request.urlretrieve(url, dest)
+    return dest
+
+
+def _load_forest_fires():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/forest-fires/forestfires.csv",
+        "forestfires.csv",
+    )
+    df = pd.read_csv(path)
+    month = {m: i for i, m in enumerate(
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+    day = {d: i for i, d in enumerate(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])}
+    df["month"] = df["month"].str.lower().map(month).astype(float)
+    df["day"] = df["day"].str.lower().map(day).astype(float)
+    y = df["area"].values.astype(np.float32)
+    X = df.drop(columns=["area"]).values.astype(np.float32)
+    return X, y
+
+
+def _load_bike():
+    import io, zipfile
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00275/Bike-Sharing-Dataset.zip",
+        "Bike-Sharing-Dataset.zip",
+    )
+    with zipfile.ZipFile(path) as zf:
+        df = pd.read_csv(zf.open("hour.csv"))
+    y = df["cnt"].values.astype(np.float32)
+    drop = ["instant", "dteday", "casual", "registered", "cnt"]
+    X = df.drop(columns=drop).values.astype(np.float32)
+    return X, y
+
+
+def _load_parkinsons():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/parkinsons/telemonitoring/parkinsons_updrs.data",
+        "parkinsons_updrs.data",
+    )
+    df = pd.read_csv(path)
+    y = df["total_UPDRS"].values.astype(np.float32)
+    X = df.drop(columns=["subject#", "motor_UPDRS", "total_UPDRS"]).values.astype(np.float32)
+    return X, y
+
+
+def _load_concrete():
+    import io, zipfile
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/static/public/165/concrete+compressive+strength.zip",
+        "concrete_strength.zip",
+    )
+    with zipfile.ZipFile(path) as zf:
+        name = [n for n in zf.namelist() if n.lower().endswith((".xls", ".xlsx", ".csv"))][0]
+        raw = zf.read(name)
+    if name.lower().endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(raw))
+    else:
+        df = pd.read_excel(io.BytesIO(raw))
+    y = df.iloc[:, -1].values.astype(np.float32)
+    X = df.iloc[:, :-1].values.astype(np.float32)
+    return X, y
+
+
+def _load_appliances():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00374/energydata_complete.csv",
+        "energydata_complete.csv",
+    )
+    df = pd.read_csv(path)
+    y = df["Appliances"].values.astype(np.float32)
+    X = df.drop(columns=["date", "Appliances"]).values.astype(np.float32)
+    return X, y
+
+
+def _load_news():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00332/OnlineNewsPopularity.zip",
+        "OnlineNewsPopularity.zip",
+    )
+    import zipfile
+    with zipfile.ZipFile(path) as zf:
+        name = [n for n in zf.namelist() if n.endswith(".csv")][0]
+        df = pd.read_csv(zf.open(name))
+    df.columns = [c.strip() for c in df.columns]
+    y = df["shares"].values.astype(np.float32)
+    X = df.drop(columns=["url", "timedelta", "shares"]).values.astype(np.float32)
+    return X, y
+
+
+def _encode_frame(df, target):
+    y = df[target].values.astype(np.float32)
+    Xdf = df.drop(columns=[target])
+    for col in Xdf.columns:
+        if Xdf[col].dtype == object:
+            Xdf[col] = Xdf[col].astype("category").cat.codes.astype(float)
+    X = Xdf.apply(pd_to_numeric, axis=0).values.astype(np.float32)
+    return X, y
+
+
+def pd_to_numeric(col):
+    import pandas as pd
+    return pd.to_numeric(col, errors="coerce").fillna(0.0)
+
+
+def _load_seoul_bike():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00560/SeoulBikeData.csv",
+        "SeoulBikeData.csv",
+    )
+    df = pd.read_csv(path, encoding="latin1")
+    df.columns = [c.strip() for c in df.columns]
+    df = df.drop(columns=["Date"])
+    return _encode_frame(df, "Rented Bike Count")
+
+
+def _read_table(path):
+    import io
+    import zipfile
+    import pandas as pd
+    path = str(path)
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as zf:
+            names = [
+                n for n in zf.namelist()
+                if n.lower().endswith((".csv", ".csv.gz", ".xlsx", ".xls", ".dat"))
+                and not n.startswith("__") and "MACOSX" not in n
+            ]
+            name = names[0]
+            raw = zf.read(name)
+        if name.lower().endswith(".gz"):
+            import gzip
+            raw = gzip.decompress(raw)
+            return pd.read_csv(io.BytesIO(raw))
+        if name.lower().endswith(".csv"):
+            return pd.read_csv(io.BytesIO(raw))
+        if name.lower().endswith(".dat"):
+            return pd.read_csv(io.BytesIO(raw), sep=r"\s+", header=None)
+        return pd.read_excel(io.BytesIO(raw))
+    if path.endswith(".dat"):
+        return pd.read_csv(path, sep=r"\s+", header=None)
+    if path.endswith((".xlsx", ".xls")):
+        return pd.read_excel(path)
+    return pd.read_csv(path)
+
+
+def _load_metro():
+    path = _download(
+        "https://archive.ics.uci.edu/static/public/492/metro+interstate+traffic+volume.zip",
+        "metro_traffic.zip",
+    )
+    df = _read_table(path)
+    df = df.drop(columns=["date_time"])
+    return _encode_frame(df, "traffic_volume")
+
+
+def _load_ccpp():
+    path = _download(
+        "https://archive.ics.uci.edu/static/public/294/combined+cycle+power+plant.zip",
+        "ccpp.zip",
+    )
+    df = _read_table(path)
+    df = df.dropna()
+    y = df.iloc[:, -1].values.astype(np.float32)
+    X = df.iloc[:, :-1].values.astype(np.float32)
+    return X, y
+
+
+def _load_airfoil():
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00291/airfoil_self_noise.dat",
+        "airfoil_self_noise.dat",
+    )
+    df = _read_table(path)
+    df = df.dropna()
+    y = df.iloc[:, -1].values.astype(np.float32)
+    X = df.iloc[:, :-1].values.astype(np.float32)
+    return X, y
+
+
+def _load_blog():
+    import io
+    import zipfile
+    path = _download(
+        "https://archive.ics.uci.edu/static/public/304/blogfeedback.zip",
+        "blogfeedback.zip",
+    )
+    with zipfile.ZipFile(path) as zf:
+        name = [n for n in zf.namelist() if n.endswith("blogData_train.csv")][0]
+        raw = zf.read(name)
+    import pandas as pd
+    df = pd.read_csv(io.BytesIO(raw), header=None)
+    raw_y = pd.to_numeric(df.iloc[:, -1], errors="coerce").to_numpy(dtype=np.float64)
+    X = df.iloc[:, :-1].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float32)
+    y = np.log1p(np.clip(raw_y, 0, None)).astype(np.float32)
+    mask = np.isfinite(y) & np.isfinite(X).all(axis=1)
+    return X[mask], y[mask]
+
+
+def _load_pm25():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00381/PRSA_data_2010.1.1-2014.12.31.csv",
+        "PRSA_data.csv",
+    )
+    df = pd.read_csv(path)
+    df = df.dropna(subset=["pm2.5"]).drop(columns=["No"])
+    return _encode_frame(df, "pm2.5")
+
+
+def _load_estate():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00477/Real%20estate%20valuation%20data%20set.xlsx",
+        "real_estate_valuation.xlsx",
+    )
+    df = pd.read_excel(path)
+    df = df.drop(columns=[df.columns[0]])
+    y = df.iloc[:, -1].values.astype(np.float32)
+    X = df.iloc[:, :-1].values.astype(np.float32)
+    return X, y
+
+
+def _xy_numeric(df, target):
+    import pandas as pd
+    y = pd.to_numeric(df[target], errors="coerce").to_numpy(dtype=np.float32)
+    Xdf = df.drop(columns=[target])
+    for col in Xdf.columns:
+        if Xdf[col].dtype == object:
+            Xdf[col] = Xdf[col].astype("category").cat.codes.astype(float)
+    X = Xdf.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float32)
+    mask = np.isfinite(y) & np.isfinite(X).all(axis=1)
+    return X[mask], y[mask]
+
+
+def _load_yacht():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00243/yacht_hydrodynamics.data",
+        "yacht_hydrodynamics.data",
+    )
+    df = pd.read_csv(path, sep=r"\s+", header=None)
+    df.columns = [f"x{i}" for i in range(df.shape[1] - 1)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_autompg():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/auto-mpg/auto-mpg.data",
+        "auto-mpg.data",
+    )
+    df = pd.read_csv(path, sep=r"\s+", header=None, na_values="?")
+    df = df.iloc[:, :8]
+    df.columns = [f"x{i}" for i in range(7)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_cpu():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/cpu-performance/machine.data",
+        "machine.data",
+    )
+    df = pd.read_csv(path, header=None)
+    df = df.iloc[:, 2:9]
+    df.columns = [f"x{i}" for i in range(6)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_servo():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/servo/servo.data",
+        "servo.data",
+    )
+    df = pd.read_csv(path, header=None)
+    df.columns = ["motor", "screw", "pgain", "vgain", "y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_qsar():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00504/qsar_aquatic_toxicity.csv",
+        "qsar_aquatic_toxicity.csv",
+    )
+    df = pd.read_csv(path, sep=";", header=None)
+    df.columns = [f"x{i}" for i in range(df.shape[1] - 1)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_energy():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00242/ENB2012_data.xlsx",
+        "ENB2012_data.xlsx",
+    )
+    df = pd.read_excel(path)
+    df = df.iloc[:, :9]
+    df.columns = [f"x{i}" for i in range(8)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_student():
+    import zipfile
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/00320/student.zip",
+        "student.zip",
+    )
+    with zipfile.ZipFile(path) as zf:
+        df = pd.read_csv(zf.open("student-mat.csv"), sep=";")
+    df = df.drop(columns=["G1", "G2"])
+    return _xy_numeric(df, "G3")
+
+
+def _load_diabetes():
+    from sklearn.datasets import load_diabetes
+    data = load_diabetes()
+    return data.data.astype(np.float32), data.target.astype(np.float32)
+
+
+def _load_wine():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/wine-quality/winequality-red.csv",
+        "winequality-red.csv",
+    )
+    df = pd.read_csv(path, sep=";")
+    return _xy_numeric(df, "quality")
+
+
+def _load_boston():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/housing/housing.data",
+        "housing.data",
+    )
+    df = pd.read_csv(path, sep=r"\s+", header=None)
+    df.columns = [f"x{i}" for i in range(df.shape[1] - 1)] + ["y"]
+    return _xy_numeric(df, "y")
+
+
+def _load_slump():
+    import pandas as pd
+    path = _download(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/concrete/slump/slump_test.data",
+        "slump_test.data",
+    )
+    df = pd.read_csv(path)
+    y = df["Compressive Strength (28-day)(Mpa)"].to_numpy(dtype=np.float32)
+    X = df.drop(columns=["No", "Compressive Strength (28-day)(Mpa)", "SLUMP(cm)", "FLOW(cm)"]).to_numpy(dtype=np.float32)
+    return X, y
+
+
+def _load_medexp():
+    """Deb and Trivedi (1997) medical expenditure; Ecdat MedExp via Rdatasets."""
+    import pandas as pd
+    path = _download(
+        "https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/csv/Ecdat/MedExp.csv",
+        "MedExp.csv",
+    )
+    df = pd.read_csv(path)
+    drop = [c for c in ("rownames", "Unnamed: 0") if c in df.columns]
+    if drop:
+        df = df.drop(columns=drop)
+    return _xy_numeric(df, "med")
+
+
+_EXTRA_DATASETS = {
+    "forestfires": _load_forest_fires,
+    "bike": _load_bike,
+    "parkinsons": _load_parkinsons,
+    "concrete": _load_concrete,
+    "appliances": _load_appliances,
+    "news": _load_news,
+    "seoul": _load_seoul_bike,
+    "metro": _load_metro,
+    "pm25": _load_pm25,
+    "estate": _load_estate,
+    "ccpp": _load_ccpp,
+    "airfoil": _load_airfoil,
+    "blog": _load_blog,
+    "yacht": _load_yacht,
+    "autompg": _load_autompg,
+    "cpu": _load_cpu,
+    "servo": _load_servo,
+    "qsar": _load_qsar,
+    "energy": _load_energy,
+    "student": _load_student,
+    "diabetes": _load_diabetes,
+    "wine": _load_wine,
+    "boston": _load_boston,
+    "slump": _load_slump,
+    "medexp": _load_medexp,
+}
 
 
 def generate_synthetic(n_total=5000, d=5, seed=0):
@@ -131,10 +558,20 @@ def rare_aware_split(X, y, test_size=0.2, seed=0, threshold=None):
     return X[train], X[test], y[train], y[test]
 
 
+def _json_default(value):
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def write_json_atomic(path, obj):
     """Write JSON atomically; reject non-finite floats."""
 
     def _check(value, loc="root"):
+        if isinstance(value, np.floating):
+            value = float(value)
         if isinstance(value, float):
             if math.isnan(value):
                 return
@@ -153,7 +590,7 @@ def write_json_atomic(path, obj):
     fd, tmp = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, indent=2)
+            json.dump(obj, f, indent=2, default=_json_default)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -246,6 +683,34 @@ def compute_kl_weights(client_ys, n_bins=20, delta=None):
     return alpha
 
 
+def compute_disco_weights(client_ys, n_bins=20, a=0.5, b=0.1):
+    """FedDisco (Ye et al., ICML 2023), Eq. (3): ReLU(n_k - a d_k + b).
+
+    n_k is the relative sample size. d_k is the L2 distance between the
+    client's label histogram and the uniform bin distribution. Larger
+    discrepancy lowers the weight. a=0.5 and b=0.1 are the paper's stable pair.
+    """
+    all_y = np.concatenate([ys for ys in client_ys if len(ys)])
+    bins = np.linspace(all_y.min() - 1e-6, all_y.max() + 1e-6, n_bins + 1)
+    uniform = np.ones(n_bins) / n_bins
+    n_clients = [len(ys) for ys in client_ys]
+    n_total = sum(n_clients)
+    raw = []
+    for ys, nk in zip(client_ys, n_clients):
+        if nk == 0 or n_total == 0:
+            raw.append(0.0)
+            continue
+        h, _ = np.histogram(ys, bins=bins)
+        p = h.astype(np.float64)
+        p = p / p.sum() if p.sum() > 0 else uniform.copy()
+        d_k = float(np.linalg.norm(p - uniform))
+        raw.append(max(0.0, (nk / n_total) - a * d_k + b))
+    total = sum(raw)
+    if total <= 0:
+        return [nk / n_total if n_total else 1.0 / len(client_ys) for nk in n_clients]
+    return [w / total for w in raw]
+
+
 def local_train(model, dataloader, lr, epochs, device, prox_mu=0.0,
                 global_params=None):
     """Run local SGD (optionally with proximal term for FedProx)."""
@@ -264,6 +729,61 @@ def local_train(model, dataloader, lr, epochs, device, prox_mu=0.0,
                     for p, gp in zip(model.parameters(), global_params)
                 )
                 loss = loss + (prox_mu / 2.0) * prox_term
+            loss.backward()
+            optimizer.step()
+
+
+def local_train_fedsol(model, dataloader, lr, epochs, device, global_params,
+                       rho=0.05, mu=0.1):
+    """FedSOL (Lee et al., CVPR 2024): local gradient at a proximal perturbation.
+
+    Aggregation stays sample-size weighted. The perturbation is one scaled
+    proximal step, eps = rho * g_p / ||g_p||, and the local loss is evaluated
+    at w + eps.
+    """
+    model.train()
+    criterion = nn.MSELoss()
+    for _ in range(epochs):
+        for xb, yb in dataloader:
+            xb, yb = xb.to(device), yb.to(device)
+            prox_grads = [mu * (p.detach() - gp) for p, gp in zip(model.parameters(), global_params)]
+            flat = torch.cat([g.reshape(-1) for g in prox_grads])
+            scale = rho / flat.norm().clamp(min=1e-12)
+            with torch.no_grad():
+                for p, g in zip(model.parameters(), prox_grads):
+                    p.add_(g, alpha=scale)
+            model.zero_grad()
+            loss = criterion(model(xb), yb)
+            loss.backward()
+            with torch.no_grad():
+                for p, g in zip(model.parameters(), prox_grads):
+                    p.add_(g, alpha=-scale)
+                    if p.grad is not None:
+                        p.add_(p.grad, alpha=-lr)
+
+
+def local_train_feddecorr(model, dataloader, lr, epochs, device, beta=0.1):
+    """FedDecorr (Shi et al., ICLR 2023; TPAMI 2024).
+
+    Local loss is the task loss plus beta times the squared Frobenius norm of
+    the feature correlation matrix, divided by d squared. Aggregation stays
+    sample-size weighted. beta=0.1 is the paper's recommended coefficient.
+    """
+    model.train()
+    optimizer = torch.optim.SGD(model.parameters(), lr=lr)
+    criterion = nn.MSELoss()
+    for _ in range(epochs):
+        for xb, yb in dataloader:
+            xb, yb = xb.to(device), yb.to(device)
+            optimizer.zero_grad()
+            pred, feat = model.forward_with_features(xb)
+            loss = criterion(pred, yb)
+            if feat.shape[0] > 1:
+                z = (feat - feat.mean(dim=0)) / (feat.std(dim=0) + 1e-6)
+                corr = (z.T @ z) / z.shape[0]
+                d = corr.shape[0]
+                off = corr - torch.diag(torch.diag(corr))
+                loss = loss + beta * (off.pow(2).sum() / (d * d))
             loss.backward()
             optimizer.step()
 
@@ -360,17 +880,36 @@ def run_experiment(cfg):
         )
     else:
         X, y, threshold = load_dataset(cfg["dataset"])
+        if threshold is None and cfg["dataset"] in _EXTRA_DATASETS:
+            k = max(10, int(round(0.05 * len(y))))
+            kth = float(np.partition(y, len(y) - k)[len(y) - k])
+            threshold = float(np.nextafter(np.float32(kth), np.float32(-np.inf)))
 
     from sklearn.preprocessing import StandardScaler
 
+    split_cut = threshold
+    if split_cut is None:
+        split_cut = float(np.percentile(y, 95))
     X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=threshold,
+        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
     )
     if threshold is None:
         threshold = float(np.percentile(y_train, 95))
+        if int((y_test > threshold).sum()) < 5:
+            threshold = split_cut
     scaler = StandardScaler().fit(X_train)
     X_train = scaler.transform(X_train)
     X_test = scaler.transform(X_test)
+    y_scale = 1.0
+    if cfg["dataset"] in _EXTRA_DATASETS:
+        y_mu = float(np.mean(y_train))
+        y_sd = float(np.std(y_train))
+        if y_sd < 1e-6:
+            y_sd = 1.0
+        y_train = ((y_train - y_mu) / y_sd).astype(np.float32)
+        y_test = ((y_test - y_mu) / y_sd).astype(np.float32)
+        threshold = (float(threshold) - y_mu) / y_sd
+        y_scale = y_sd
 
     K = cfg["K"]
     if cfg["dataset"] == "synthetic":
@@ -410,6 +949,8 @@ def run_experiment(cfg):
             client_ys, n_bins=cfg.get("B", 20),
             delta=cfg.get("delta", 1.0 / n_total_train),
         )
+    elif method == "feddisco":
+        weights = compute_disco_weights(client_ys, n_bins=cfg.get("B", 20))
     elif method == "drfa":
         weights = [1.0 / K] * K
     else:
@@ -423,21 +964,35 @@ def run_experiment(cfg):
     n_params = sum(p.numel() for p in global_model.parameters())
     c_global = torch.zeros(n_params, device=device)
     c_clients = [torch.zeros(n_params, device=device) for _ in range(K)]
+    # FedACG (Kim et al., CVPR 2024): server momentum, sample-size aggregation.
+    acg_lambda = cfg.get("fedacg_lambda", 0.85)
+    acg_mu = cfg.get("fedacg_mu", 0.01)
+    acg_momentum = None
 
     for t in range(cfg["T"]):
         client_models = []
         client_losses = []
-        global_params = [p.clone().detach() for p in global_model.parameters()]
+        base_model = global_model
+        if method == "fedacg":
+            if acg_momentum is None:
+                acg_momentum = {k: torch.zeros_like(v) for k, v in global_model.state_dict().items()}
+            interim = copy.deepcopy(global_model)
+            interim_sd = interim.state_dict()
+            for key in interim_sd:
+                interim_sd[key] = interim_sd[key] + acg_lambda * acg_momentum[key]
+            interim.load_state_dict(interim_sd)
+            base_model = interim
+        global_params = [p.clone().detach() for p in base_model.parameters()]
         c_delta = torch.zeros(n_params, device=device)
         n_active = 0
 
         for k in range(K):
             if client_loaders[k] is None:
-                client_models.append(copy.deepcopy(global_model))
+                client_models.append(copy.deepcopy(base_model))
                 client_losses.append(0.0)
                 continue
 
-            local_model = copy.deepcopy(global_model)
+            local_model = copy.deepcopy(base_model)
 
             if method == "pfedme":
                 _pfedme_train(local_model, client_loaders[k], cfg["lr"],
@@ -450,6 +1005,21 @@ def run_experiment(cfg):
                 c_delta += c_new - c_clients[k]
                 c_clients[k] = c_new
                 n_active += 1
+            elif method == "fedsol":
+                local_train_fedsol(
+                    local_model, client_loaders[k], cfg["lr"], cfg["E"], device,
+                    global_params, rho=cfg.get("fedsol_rho", 0.05),
+                    mu=cfg.get("fedsol_mu", 0.1),
+                )
+            elif method == "feddecorr":
+                local_train_feddecorr(
+                    local_model, client_loaders[k], cfg["lr"], cfg["E"], device,
+                    beta=cfg.get("feddecorr_beta", 0.1),
+                )
+            elif method == "fedacg":
+                local_train(local_model, client_loaders[k], cfg["lr"],
+                            cfg["E"], device, prox_mu=acg_mu,
+                            global_params=global_params)
             else:
                 local_train(local_model, client_loaders[k], cfg["lr"],
                             cfg["E"], device, prox_mu=prox_mu,
@@ -474,11 +1044,27 @@ def run_experiment(cfg):
                 dro_lr=cfg.get("drfa_dro_lr", 0.1),
             )
 
-        aggregate(global_model, client_models, weights, device)
+        if method == "fedacg":
+            interim_before = {k: v.detach().clone() for k, v in base_model.state_dict().items()}
+        aggregate(base_model if method == "fedacg" else global_model, client_models, weights, device)
+        if method == "fedacg":
+            # Clients started at the lookahead model, so their average is
+            # interim + Delta. Momentum carries that Delta into the next lookahead.
+            new_sd = base_model.state_dict()
+            for key in acg_momentum:
+                delta = new_sd[key] - interim_before[key].to(new_sd[key].device)
+                acg_momentum[key] = acg_lambda * acg_momentum[key] + delta
+            global_model.load_state_dict(new_sd)
         if method == "scaffold" and n_active > 0:
             c_global = c_global + c_delta / n_active
 
-    return evaluate(global_model, X_test, y_test, threshold, device)
+    metrics = evaluate(global_model, X_test, y_test, threshold, device)
+    if y_scale != 1.0:
+        for key in ("rare_mae", "overall_mae", "rare_rmse"):
+            val = metrics[key]
+            if val == val:
+                metrics[key] = float(val) * y_scale
+    return metrics
 
 
 def _pfedme_train(model, dataloader, lr, epochs, device, lam, global_params):
@@ -516,11 +1102,16 @@ def run_local_only(cfg):
 
     from sklearn.preprocessing import StandardScaler
 
+    split_cut = threshold
+    if split_cut is None:
+        split_cut = float(np.percentile(y, 95))
     X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=threshold,
+        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
     )
     if threshold is None:
         threshold = float(np.percentile(y_train, 95))
+        if int((y_test > threshold).sum()) < 5:
+            threshold = split_cut
     scaler = StandardScaler().fit(X_train)
     X_train = scaler.transform(X_train)
     X_test = scaler.transform(X_test)
@@ -580,11 +1171,16 @@ def run_pooled_oracle(cfg):
 
     from sklearn.preprocessing import StandardScaler
 
+    split_cut = threshold
+    if split_cut is None:
+        split_cut = float(np.percentile(y, 95))
     X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=threshold,
+        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
     )
     if threshold is None:
         threshold = float(np.percentile(y_train, 95))
+        if int((y_test > threshold).sum()) < 5:
+            threshold = split_cut
     scaler = StandardScaler().fit(X_train)
     X_train = scaler.transform(X_train)
     X_test = scaler.transform(X_test)
@@ -607,11 +1203,19 @@ def run_pooled_oracle(cfg):
 def main():
     parser = argparse.ArgumentParser(description="RareFed experiments")
     parser.add_argument("--dataset", type=str, default="california",
-                        choices=["synthetic", "california", "abalone", "superconductor"])
+                        choices=["synthetic", "california", "abalone", "superconductor",
+                                 "medexp",
+                                 "forestfires", "bike", "parkinsons", "concrete",
+                                 "appliances", "news", "seoul", "metro", "pm25",
+                                 "estate", "ccpp", "airfoil", "blog",
+                                 "yacht", "autompg", "cpu", "servo", "qsar",
+                                 "energy", "student", "diabetes",
+                                 "wine", "boston", "slump"])
     parser.add_argument("--method", type=str, default="rarefed",
                         choices=["fedavg", "fedprox", "scaffold", "drfa", "pfedme",
                                  "rarefed", "local", "pooled",
-                                 "grad_norm_rw", "loss_rw"])
+                                 "grad_norm_rw", "loss_rw", "fedacg", "fedsol",
+                                 "feddisco", "feddecorr"])
     parser.add_argument("--K", type=int, default=10)
     parser.add_argument("--K_rare", type=int, default=1,
                         help="Number of rare clients (synthetic only)")

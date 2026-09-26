@@ -67,7 +67,7 @@ Published cells live in [`results/paper_tables.json`](results/paper_tables.json)
 |---|---|
 | Synthetic <em>K</em> sweep | Rare MAE at <em>K</em><sub>rare</sub> = 1, <em>K</em> ∈ {5, 10, 20, 50} |
 | Synthetic <em>K</em><sub>rare</sub> sweep | Rare MAE at <em>K</em> = 20, <em>K</em><sub>rare</sub> ∈ {1, 2, 5} |
-| Real datasets | California Housing, Abalone, Superconductor (<em>K</em> = 10, Dirichlet γ = 0.1) |
+| Real datasets | California Housing, Abalone, Superconductor, medical expenditure (<em>K</em> = 10, Dirichlet γ = 0.1) |
 | <em>E</em> = 1 vs <em>E</em> = 5 | California Housing federated rows |
 
 ### Methods
@@ -79,6 +79,8 @@ Published cells live in [`results/paper_tables.json`](results/paper_tables.json)
 | `scaffold` | SCAFFOLD (control variates, sample-size weights) |
 | `drfa` | DRFA |
 | `pfedme` | pFedMe |
+| `feddisco` | FedDisco (discrepancy-aware aggregation) |
+| `feddecorr` | FedDecorr (local feature decorrelation; sample-size weights) |
 | `rarefed` | RareFed |
 | `local` | Local-only |
 | `pooled` | Pooled oracle (centralized) |
@@ -89,6 +91,7 @@ Published cells live in [`results/paper_tables.json`](results/paper_tables.json)
 - **California Housing** — scikit-learn. Rare region: top 5% of the training split.
 - **Abalone** — UCI. Rare region: ages ≥ 15.
 - **Superconductor** — UCI. Rare region: temperatures > 100 K.
+- **Medical expenditure** — Deb and Trivedi (1997) / Ecdat MedExp. Rare region: top 5% of training expenditure. Index columns are dropped (14 features).
 
 All methods use a 3-layer MLP (128–64–32, ReLU) and SGD. Rare/common groups are split separately so a singleton rare point stays in train.
 
@@ -100,6 +103,7 @@ All methods use a 3-layer MLP (128–64–32, ReLU) and SGD. Rare/common groups 
 rarefed.py                 trainer and methods
 run_all.py                 campaign runner
 scripts/smoke_test.py      local smoke
+scripts/weight_audit.py    rare-share / client-weight audit (no training)
 scripts/verify_tables.py
 results/paper_tables.json
 supplement/appendix.pdf    optional proofs and bookkeeping
