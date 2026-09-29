@@ -89,6 +89,15 @@ def load_dataset(name: str):
         y = df.iloc[:, -1].values.astype(np.float32)
         X = df.iloc[:, :-1].values.astype(np.float32)
         threshold = 100.0
+    elif name == "house8h":
+        # DELVE house-price-8H. Dollars scaled to California units ($100,000).
+        # threshold None: rare region = top 5% of the training split.
+        X, y = _load_house8h()
+        threshold = None
+    elif name == "ames":
+        # Kaggle Ames train SalePrice, same dollar scaling and rare cut.
+        X, y = _load_ames()
+        threshold = None
     elif name == "synthetic":
         return None, None, None  # handled separately
     elif name in _EXTRA_DATASETS:
@@ -469,6 +478,53 @@ def _load_slump():
     df = pd.read_csv(path)
     y = df["Compressive Strength (28-day)(Mpa)"].to_numpy(dtype=np.float32)
     X = df.drop(columns=["No", "Compressive Strength (28-day)(Mpa)", "SLUMP(cm)", "FLOW(cm)"]).to_numpy(dtype=np.float32)
+    return X, y
+
+
+def _load_house8h():
+    """DELVE census-house prototask house-price-8H.
+
+    22,784 regions, 8 inputs, target = median house price in dollars.
+    Returned y is price / 1e5, the California Housing unit.
+    """
+    import gzip
+    import io
+    import tarfile
+    tar_path = _cache_path("census-house.tar.gz")
+    if not tar_path.exists() or tar_path.stat().st_size == 0:
+        _download(
+            "ftp://ftp.cs.toronto.edu/pub/neuron/delve/data/tarfiles/census-house.tar.gz",
+            "census-house.tar.gz",
+        )
+    with tarfile.open(tar_path, "r:gz") as tf:
+        raw = tf.extractfile("census-house/house-price-8H/Prototask.data.gz").read()
+    text = gzip.decompress(raw).decode("ascii")
+    arr = np.loadtxt(io.StringIO(text), dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[1] != 9:
+        raise ValueError(f"house-price-8H expected (n, 9), got {arr.shape}")
+    X = arr[:, :-1].astype(np.float32)
+    y = (arr[:, -1] / 100_000.0).astype(np.float32)
+    return X, y
+
+
+def _load_ames():
+    """Ames / Kaggle house prices, OpenML data id 42165 (house_prices).
+
+    Same 1,460-row SalePrice table the earlier smoke pointed at
+    (the GitHub train.csv mirror now 404s). Drops Id. Object columns
+    are integer-coded; rows with a non-finite numeric field are dropped.
+    Returned y is SalePrice / 1e5.
+    """
+    from sklearn.datasets import fetch_openml
+    import pandas as pd
+    bunch = fetch_openml(data_id=42165, as_frame=True, parser="auto")
+    df = pd.concat(
+        [bunch.data, bunch.target.rename(bunch.target.name or "SalePrice")],
+        axis=1,
+    )
+    df = df.drop(columns=[c for c in ("Id",) if c in df.columns])
+    X, y = _xy_numeric(df, "SalePrice")
+    y = (y / 100_000.0).astype(np.float32)
     return X, y
 
 
@@ -1214,7 +1270,7 @@ def main():
     parser = argparse.ArgumentParser(description="RareFed experiments")
     parser.add_argument("--dataset", type=str, default="california",
                         choices=["synthetic", "california", "abalone", "superconductor",
-                                 "medexp",
+                                 "medexp", "house8h", "ames",
                                  "forestfires", "bike", "parkinsons", "concrete",
                                  "appliances", "news", "seoul", "metro", "pm25",
                                  "estate", "ccpp", "airfoil", "blog",
