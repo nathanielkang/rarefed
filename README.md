@@ -25,9 +25,14 @@ The labels that matter often live on only a few clients. RareFed is the cheapest
 Most sites observe a common biomarker range. A few specialized clinics see the tail. Sample-size averaging treats those clinics as interchangeable with everyone else. A one-shot label mix is enough to stop doing that.
 
 <p align="center">
-  <img src="figures/Figure_1_rare-target.png" alt="Rare-target dilution: skewed client densities, FedAvg sample-size averaging, and RareFed histogram reweighting" width="100%">
+  <img src="figures/Figure_1_rare-target_v3.png" alt="Rare-target dilution: skewed client densities, FedAvg sample-size averaging, and RareFed histogram reweighting" width="100%">
 </p>
 <p align="center"><em>(a)</em> The tail lives on a few clients.&nbsp;&nbsp;<em>(b)</em> FedAvg attenuates that signal by 1/<em>K</em>.&nbsp;&nbsp;<em>(c)</em> A histogram exchange restores it.</p>
+
+<p align="center">
+  <img src="figures/Figure_2_rarefed_pipeline6.png" alt="RareFed loop: one histogram exchange, floor-smoothed mixture-KL weights, then FedAvg-style local SGD and weighted aggregation" width="100%">
+</p>
+<p align="center">RareFed keeps local training as in FedAvg; only the aggregation weights change after the one-shot histogram exchange.</p>
 
 ---
 
@@ -107,5 +112,5 @@ scripts/weight_audit.py    rare-share / client-weight audit (no training)
 scripts/verify_tables.py
 results/paper_tables.json
 supplement/appendix.pdf    optional proofs and bookkeeping
-figures/                   motivation figure used above
+figures/                   Fig.1 motivation (v3) and Fig.2 pipeline used above
 ```
