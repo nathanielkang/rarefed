@@ -805,7 +805,15 @@ def _params_to_vec(model):
 
 
 def _local_train_scaffold(model, dataloader, lr, epochs, device, c_global, c_local):
-    """SCAFFOLD local step: SGD on ∇f_k - c_k + c."""
+    """SCAFFOLD local step (Karimireddy et al., ICML 2020, Eqs. 3--4, Option II).
+
+    Local SGD uses the corrected gradient
+        g_eff = ∇f_k(w) + c - c_k
+    i.e. ``p.grad.add_(c_global - c_local)``, matching
+        y ← y - η (g(y) + c - c_i).
+    After τ local steps, Option II updates the client control as
+        c_k ← c_k - c + (w_start - w_end) / (η τ).
+    """
     model.train()
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.MSELoss()
@@ -820,7 +828,7 @@ def _local_train_scaffold(model, dataloader, lr, epochs, device, c_global, c_loc
             offset = 0
             for p in model.parameters():
                 n = p.numel()
-                # Karimireddy Option II: effective grad = ∇f_k - c_k + c
+                # Eq. (3): g_eff = ∇f_k + c - c_k  (NOT c_k - c)
                 corr = (c_global[offset:offset + n] - c_local[offset:offset + n]).view_as(p)
                 if p.grad is not None:
                     p.grad.add_(corr)
@@ -830,6 +838,7 @@ def _local_train_scaffold(model, dataloader, lr, epochs, device, c_global, c_loc
     w_end = _params_to_vec(model)
     if n_steps == 0:
         return c_local
+    # Eq. (4) Option II
     return c_local - c_global + (w_start - w_end) / (lr * n_steps)
 
 
