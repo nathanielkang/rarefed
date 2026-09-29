@@ -820,7 +820,8 @@ def _local_train_scaffold(model, dataloader, lr, epochs, device, c_global, c_loc
             offset = 0
             for p in model.parameters():
                 n = p.numel()
-                corr = (c_local[offset:offset + n] - c_global[offset:offset + n]).view_as(p)
+                # Karimireddy Option II: effective grad = ∇f_k - c_k + c
+                corr = (c_global[offset:offset + n] - c_local[offset:offset + n]).view_as(p)
                 if p.grad is not None:
                     p.grad.add_(corr)
                 offset += n
