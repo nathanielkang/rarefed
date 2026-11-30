@@ -1,4 +1,4 @@
-# RareFed
+﻿# RareFed
 
 **Federated averaging is blind to rare targets when it weights every client by sample size.**
 
@@ -30,9 +30,14 @@ Most sites observe a common biomarker range. A few specialized clinics see the t
 <p align="center"><em>(a)</em> The tail lives on a few clients.&nbsp;&nbsp;<em>(b)</em> FedAvg attenuates that signal by 1/<em>K</em>.&nbsp;&nbsp;<em>(c)</em> A histogram exchange restores it.</p>
 
 <p align="center">
-  <img src="figures/Figure_2_rarefed_pipeline6.png" alt="RareFed loop: one histogram exchange, floor-smoothed mixture-KL weights, then FedAvg-style local SGD and weighted aggregation" width="100%">
+  <img src="figures/Figure_2_rarefed_pipeline7.png" alt="RareFed loop: one histogram exchange, floor-smoothed mixture-KL weights, then FedAvg-style local SGD and weighted aggregation" width="100%">
 </p>
 <p align="center">RareFed keeps local training as in FedAvg; only the aggregation weights change after the one-shot histogram exchange.</p>
+
+<p align="center">
+  <img src="figures/Figure_3a_ksweep.png" alt="Synthetic-Skew rare-region MAE versus client count K at fixed rare-client count" width="100%">
+</p>
+<p align="center">Synthetic-Skew rare-region MAE rises with <em>K</em> under size-weighted averaging and stays flat under RareFed.</p>
 
 ---
 
