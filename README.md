@@ -4,12 +4,12 @@
 
 The labels that matter often live on only a few clients. RareFed is the cheapest fix that actually moves that geometry: each client sends a binned label histogram once; the server reweights by a floor-smoothed divergence from the mixture; the rest of the loop is ordinary FedAvg.
 
-> **Optional supplementary material** — [`supplement/appendix.pdf`](supplement/appendix.pdf)
+> **Optional supplementary material** — [`supplement/supplementary material.pdf`](supplement/supplementary%20material.pdf)
 >
 > Full proofs, the two-point construction note, communication accounting, and the hyperparameter table. The submitted PDF is self-contained; this file is extra.
 
 <p align="center">
-  <a href="supplement/appendix.pdf"><strong>Optional supplement (PDF)</strong></a>
+  <a href="supplement/supplementary%20material.pdf"><strong>Optional supplement (PDF)</strong></a>
   &nbsp;·&nbsp;
   <a href="#quick-start"><strong>Quick start</strong></a>
   &nbsp;·&nbsp;
@@ -116,6 +116,6 @@ scripts/smoke_test.py      local smoke
 scripts/weight_audit.py    rare-share / client-weight audit (no training)
 scripts/verify_tables.py
 results/paper_tables.json
-supplement/appendix.pdf    optional proofs and bookkeeping
+supplement/supplementary material.pdf    optional proofs and bookkeeping
 figures/                   Fig.1 motivation (v3) and Fig.2 pipeline used above
 ```
