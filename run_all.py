@@ -1,12 +1,12 @@
 """
-Reproduce all experiments from the paper.
+Reproduce the reported federated runs.
 
 Usage:
-    python run_all.py                     # Run all experiments
-    python run_all.py --experiment main   # Table 1 only
-    python run_all.py --experiment synthetic  # Synthetic dilution sweep
-    python run_all.py --experiment ablation   # Table 2 (ablation)
-    python run_all.py --experiment gamma      # Table 3 (heterogeneity sweep)
+    python run_all.py
+    python run_all.py --experiment main
+    python run_all.py --experiment synthetic
+    python run_all.py --experiment ablation
+    python run_all.py --experiment gamma
 """
 
 import argparse
@@ -19,9 +19,13 @@ from itertools import product
 
 METHODS = [
     "local", "pooled", "fedavg", "fedprox", "scaffold", "drfa", "pfedme",
-    "feddisco", "feddecorr", "rarefed",
+    "feddisco", "fedlaw", "fedaware", "feddecorr", "rarefed",
 ]
-REAL_DATASETS = ["california", "abalone", "superconductor", "medexp"]
+PAPER_METHODS = [
+    "local", "pooled", "fedavg", "fedprox", "drfa", "pfedme",
+    "feddisco", "fedlaw", "fedaware", "rarefed",
+]
+REAL_DATASETS = ["california", "abalone", "superconductor"]
 OUTPUT_DIR = "results"
 
 
@@ -34,7 +38,7 @@ def run_cmd(args_list):
 
 
 def experiment_main_table():
-    """Table 1: main results on real datasets (K=10, gamma=0.1)."""
+    """Real-data comparison at K=10 and Dirichlet concentration 0.1."""
     os.makedirs(f"{OUTPUT_DIR}/main", exist_ok=True)
     for ds in REAL_DATASETS:
         for method in METHODS:
@@ -56,13 +60,14 @@ def experiment_main_table():
 
 
 def experiment_synthetic():
-    """Figure 2: dilution sweep on synthetic data."""
+    """Synthetic-Skew at one rare client for K in {5, 10, 20, 50}, plus the wider rare-client grid."""
     os.makedirs(f"{OUTPUT_DIR}/synthetic", exist_ok=True)
     for K in [5, 10, 20, 50]:
         for K_rare in [1, 2, 5]:
             if K_rare > K:
                 continue
-            for method in ["fedavg", "rarefed"]:
+            methods = PAPER_METHODS if K_rare == 1 else ["fedavg", "rarefed"]
+            for method in methods:
                 out = f"{OUTPUT_DIR}/synthetic/K{K}_Kr{K_rare}_{method}.json"
                 run_cmd([
                     "--dataset", "synthetic", "--method", method,
@@ -73,7 +78,7 @@ def experiment_synthetic():
 
 
 def experiment_ablation():
-    """Table 2: ablation on California Housing."""
+    """Ablation on California Housing."""
     os.makedirs(f"{OUTPUT_DIR}/ablation", exist_ok=True)
     for method in ["fedavg", "grad_norm_rw", "loss_rw", "rarefed"]:
         out = f"{OUTPUT_DIR}/ablation/california_{method}.json"
@@ -86,7 +91,7 @@ def experiment_ablation():
 
 
 def experiment_gamma():
-    """Table 3: heterogeneity sweep on California Housing."""
+    """Heterogeneity sweep on California Housing."""
     os.makedirs(f"{OUTPUT_DIR}/gamma", exist_ok=True)
     for gamma in [0.1, 0.5, 1.0]:
         for method in ["fedavg", "fedprox", "drfa", "pfedme", "rarefed", "pooled"]:
@@ -108,7 +113,7 @@ def experiment_gamma():
 
 
 def experiment_bins():
-    """Figure 3: sensitivity to number of bins B."""
+    """Sensitivity to the number of histogram bins."""
     os.makedirs(f"{OUTPUT_DIR}/bins", exist_ok=True)
     for B in [5, 10, 15, 20, 30, 50, 75, 100]:
         out = f"{OUTPUT_DIR}/bins/B{B}.json"

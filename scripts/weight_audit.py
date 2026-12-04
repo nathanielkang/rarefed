@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 import rarefed  # noqa: E402
 
-DATASETS = [d for d in sys.argv[1:]] or ["california", "abalone", "superconductor", "medexp"]
+DATASETS = [d for d in sys.argv[1:]] or ["california", "abalone", "superconductor"]
 SEEDS = [0, 1, 2, 3, 4]
 K, GAMMA = 10, 0.1
 EPS = [1.0, 0.1]

@@ -2,50 +2,32 @@
 
 **Federated averaging is blind to rare targets when it weights every client by sample size.**
 
-The labels that matter often live on only a few clients. RareFed is the cheapest fix that actually moves that geometry: each client sends a binned label histogram once; the server reweights by a floor-smoothed divergence from the mixture; the rest of the loop is ordinary FedAvg.
-
-> **Optional supplementary material** — [`supplement/supplementary material.pdf`](supplement/supplementary%20material.pdf)
->
-> Full proofs, the two-point construction note, communication accounting, and the hyperparameter table. The submitted PDF is self-contained; this file is extra.
+When the extreme values of a continuous target live on only a few clients, sample-size averaging fixes the rare group's share of every server update at its share of the federation, and no local optimizer change can move it. RareFed adds one pre-training exchange: each client sends a coarse label histogram over shared bins, the server floor-smooths those histograms, and it replaces sample-count weights with mixture-KL weights. Local training is ordinary FedAvg.
 
 <p align="center">
-  <a href="supplement/supplementary%20material.pdf"><strong>Optional supplement (PDF)</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#quick-start"><strong>Quick start</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#reproduce-the-tables"><strong>Reproduce the tables</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#layout"><strong>Layout</strong></a>
+  <img src="figures/Figure_1_rare-target.png" alt="Rare-target dilution: label support of community and specialized clients, FedAvg equal client weights, and RareFed mixture-KL weights" width="100%">
 </p>
+<p align="center"><em>(a)</em> Only a few clients place label mass on the rare region.&nbsp;&nbsp;<em>(b)</em> FedAvg gives every client weight by sample count, so the rare share of each update stays at <em>K</em><sub>rare</sub>/<em>K</em>.&nbsp;&nbsp;<em>(c)</em> After one histogram exchange, RareFed lifts the rare-carrying clients above 1/<em>K</em>.</p>
+
+<p align="center">
+  <img src="figures/Figure_2_rarefed_pipeline7.png" alt="RareFed pipeline: one histogram pass with floor smoothing, mixture, mixture KL and weights, then standard local SGD rounds aggregated with the fixed weights" width="100%">
+</p>
+<p align="center">One histogram pass computes fixed weights; every training round then aggregates local SGD updates with those weights in place of <em>n<sub>k</sub></em>/<em>n</em>.</p>
 
 ---
 
-## The picture
+## Method
 
-Most sites observe a common biomarker range. A few specialized clinics see the tail. Sample-size averaging treats those clinics as interchangeable with everyone else. A one-shot label mix is enough to stop doing that.
+Each client <em>k</em> bins its labels into <em>B</em> shared equal-width bins and sends the count vector <em>h<sub>k</sub></em> once. The server forms the floor-smoothed distribution
 
-<p align="center">
-  <img src="figures/Figure_1_rare-target_v3.png" alt="Rare-target dilution: skewed client densities, FedAvg sample-size averaging, and RareFed histogram reweighting" width="100%">
-</p>
-<p align="center"><em>(a)</em> The tail lives on a few clients.&nbsp;&nbsp;<em>(b)</em> FedAvg attenuates that signal by 1/<em>K</em>.&nbsp;&nbsp;<em>(c)</em> A histogram exchange restores it.</p>
+<p align="center"><em>p̂<sub>k,b</sub></em> = (<em>h<sub>k,b</sub></em> + γ<sub>0</sub>) / (<em>n<sub>k</sub></em> + <em>B</em>γ<sub>0</sub>),</p>
 
-<p align="center">
-  <img src="figures/Figure_2_rarefed_pipeline7.png" alt="RareFed loop: one histogram exchange, floor-smoothed mixture-KL weights, then FedAvg-style local SGD and weighted aggregation" width="100%">
-</p>
-<p align="center">RareFed keeps local training as in FedAvg; only the aggregation weights change after the one-shot histogram exchange.</p>
+the mixture <em>p̄</em> = Σ<sub><em>k</em></sub> π<sub><em>k</em></sub> <em>p̂<sub>k</sub></em>, and the weights α<sub><em>k</em></sub> ∝ <em>n<sub>k</sub></em> · max(KL(<em>p̂<sub>k</sub></em> ‖ <em>p̄</em>), δ). Defaults: <em>B</em> = 20, γ<sub>0</sub> = 1, δ = 1/<em>n</em>. An optional variant releases Laplace-perturbed counts before smoothing, so the histogram exchange is ε-differentially private per client.
 
-<p align="center">
-  <img src="figures/Figure_3a_ksweep.png" alt="Synthetic-Skew rare-region MAE versus client count K at fixed rare-client count" width="100%">
-</p>
-<p align="center">Synthetic-Skew rare-region MAE rises with <em>K</em> under size-weighted averaging and stays flat under RareFed.</p>
+What the analysis shows:
 
----
-
-## What the theory says
-
-- **FedAvg, one rare client, one local step.** Excess rare-region risk is a factor of <em>K</em> above what the same rare samples support when pooled.
-- **RareFed.** In a two-type client family the histogram weights lift every rare-type client strictly above the uniform share 1/<em>K</em>. That is a <em>weight</em> certificate, not a matching rare-region risk rate.
-- **SCAFFOLD / FedProx / DRFA / pFedMe** keep sample-size aggregation weights, so they stay label-blind in the sense of the paper.
+- **Dilution.** Under any count-based, label-blind weighting rule, the rare group's share of each update equals its federation fraction, so its signal shrinks as clients are added.
+- **Weight certificate.** In a two-type federation with equal client sizes, mixture-KL weights place every rare-type client strictly above the uniform share 1/<em>K</em> and raise the rare group's update coefficient, with finite-sample concentration around the population weights.
 
 ---
 
@@ -58,9 +40,10 @@ pip install -r requirements.txt
 python scripts/smoke_test.py
 
 python rarefed.py --dataset california --method rarefed --K 10 --gamma 0.1
-python rarefed.py --dataset california --method fedavg --K 10 --gamma 0.1
-python rarefed.py --dataset california --method scaffold --K 10 --gamma 0.1
+python rarefed.py --dataset california --method fedavg  --K 10 --gamma 0.1
 ```
+
+`--gamma` is the Dirichlet concentration used to partition labels across clients.
 
 ---
 
@@ -71,14 +54,14 @@ python run_all.py
 python scripts/verify_tables.py
 ```
 
-Published cells live in [`results/paper_tables.json`](results/paper_tables.json).
+The reported cells (mean and standard deviation over five seeds) are in [`results/paper_tables.json`](results/paper_tables.json).
 
-| Experiment | What it is |
+| Experiment | Setting |
 |---|---|
-| Synthetic <em>K</em> sweep | Rare MAE at <em>K</em><sub>rare</sub> = 1, <em>K</em> ∈ {5, 10, 20, 50} |
-| Synthetic <em>K</em><sub>rare</sub> sweep | Rare MAE at <em>K</em> = 20, <em>K</em><sub>rare</sub> ∈ {1, 2, 5} |
-| Real datasets | California Housing, Abalone, Superconductor, medical expenditure (<em>K</em> = 10, Dirichlet γ = 0.1) |
-| <em>E</em> = 1 vs <em>E</em> = 5 | California Housing federated rows |
+| Synthetic-Skew scaling | Rare-region MAE at <em>K</em><sub>rare</sub> = 1, <em>K</em> ∈ {5, 10, 20, 50}, 400 records per client |
+| Real datasets | California Housing, Abalone, Superconductor; <em>K</em> = 10 clients, Dirichlet concentration 0.1; rare MAE, overall MAE, rare RMSE |
+
+All methods share a 3-layer MLP (128–64–32, ReLU) trained with SGD on squared error for <em>T</em> = 100 rounds, <em>E</em> = 5 local epochs, learning rate 1e-3, and batch size 64.
 
 ### Methods
 
@@ -86,36 +69,36 @@ Published cells live in [`results/paper_tables.json`](results/paper_tables.json)
 |---|---|
 | `fedavg` | FedAvg |
 | `fedprox` | FedProx |
-| `scaffold` | SCAFFOLD (control variates, sample-size weights) |
 | `drfa` | DRFA |
 | `pfedme` | pFedMe |
-| `feddisco` | FedDisco (discrepancy-aware aggregation) |
-| `feddecorr` | FedDecorr (local feature decorrelation; sample-size weights) |
+| `feddisco` | FedDisco, discrepancy to a uniform target over the shared bins |
+| `fedlaw` | FedLAW, aggregation weights learned on a small server proxy |
+| `fedaware` | FedAWARE, weights minimizing the norm of the aggregated update |
+| `scaffold` | SCAFFOLD (control variates, sample-size weights) |
+| `feddecorr` | FedDecorr (local feature decorrelation, sample-size weights) |
 | `rarefed` | RareFed |
 | `local` | Local-only |
 | `pooled` | Pooled oracle (centralized) |
 
 ### Datasets
 
-- **Synthetic-Skew** — generated on the fly. Linear model, Gaussian features, rare region past +2σ<sub>Y</sub>.
-- **California Housing** — scikit-learn. Rare region: top 5% of the training split.
-- **Abalone** — UCI. Rare region: ages ≥ 15.
-- **Superconductor** — UCI. Rare region: temperatures > 100 K.
-- **Medical expenditure** — Deb and Trivedi (1997) / Ecdat MedExp. Rare region: top 5% of training expenditure. Index columns are dropped (14 features).
+- **Synthetic-Skew**, generated on the fly: five standard normal features, all-ones coefficient, Gaussian noise; the rare region lies above the training mean plus two standard deviations, and one client holds it.
+- **California Housing** (scikit-learn): rare region is the top 5% of training targets.
+- **Abalone** (UCI): rare region is ages of 15 rings or more.
+- **Superconductor** (UCI): rare region is critical temperatures above 100 K.
 
-All methods use a 3-layer MLP (128–64–32, ReLU) and SGD. Rare/common groups are split separately so a singleton rare point stays in train.
+Histogram bin edges are equal-width cuts of the observed range of the pooled training targets.
 
 ---
 
 ## Layout
 
 ```
-rarefed.py                 trainer and methods
-run_all.py                 campaign runner
-scripts/smoke_test.py      local smoke
-scripts/weight_audit.py    rare-share / client-weight audit (no training)
-scripts/verify_tables.py
-results/paper_tables.json
-supplement/supplementary material.pdf    optional proofs and bookkeeping
-figures/                   Fig.1 motivation (v3) and Fig.2 pipeline used above
+rarefed.py                 trainer, aggregation rules, and baselines
+run_all.py                 experiment runner
+scripts/smoke_test.py      quick local check
+scripts/weight_audit.py    client-weight audit without training
+scripts/verify_tables.py   consistency check for results/paper_tables.json
+results/paper_tables.json  reported table cells
+figures/                   the two figures above
 ```

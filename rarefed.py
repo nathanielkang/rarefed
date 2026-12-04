@@ -1,8 +1,9 @@
 """
 RareFed: Rarity-Aware Federated Averaging for Imbalanced Regression.
 
-Implements FedAvg, FedProx, SCAFFOLD, DRFA, pFedMe, and RareFed for federated
-regression with heterogeneous label distributions.
+Implements FedAvg, FedProx, SCAFFOLD, DRFA, pFedMe, FedDisco, FedLAW,
+FedAWARE, FedDecorr, and RareFed for federated regression with heterogeneous
+label distributions. Local training minimizes squared error.
 """
 
 import argparse
@@ -571,14 +572,73 @@ _EXTRA_DATASETS = {
 }
 
 
+SYNTH_N_PER = 400
+SYNTH_PROXY_SPARE = 320
+
+
 def generate_synthetic(n_total=5000, d=5, seed=0):
+    """Linear synthetic draw. The coefficient is the all-ones vector; the seed draws features and noise only."""
     rng = np.random.RandomState(seed)
     beta_star = np.ones(d, dtype=np.float32)
     X = rng.randn(n_total, d).astype(np.float32)
     y = X @ beta_star + rng.randn(n_total).astype(np.float32)
-    mu_y, sigma_y = y.mean(), y.std()
-    threshold = mu_y + 2 * sigma_y
-    return X, y, threshold
+    return X, y
+
+
+def synthetic_n_total(K, n_per=SYNTH_N_PER, n_spare=SYNTH_PROXY_SPARE):
+    """Pool whose 80/20 training split holds n_per records per client plus a spare block.
+
+    The spare rows stay in the training pool after client assignment so a server
+    proxy can be drawn without shrinking any client.
+    """
+    return int(np.ceil((int(n_per) * int(K) + int(n_spare)) / 0.8))
+
+
+def _split_stratified(X, y, seed):
+    from sklearn.model_selection import train_test_split
+    edges = np.linspace(y.min(), np.nextafter(y.max(), np.inf), 11)
+    return train_test_split(
+        X, y, test_size=0.2, random_state=seed,
+        stratify=np.digitize(y, edges) - 1,
+    )
+
+
+def load_synthetic_split(cfg):
+    """Scaled 80/20 split for Synthetic-Skew.
+
+    The rare boundary is the training-split mean plus two standard deviations.
+    The same seed redraws features and noise until every above-boundary training
+    label fits in the rare clients and the below-boundary pool fills every client.
+    """
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.RandomState(cfg["seed"])
+    n_per = SYNTH_N_PER
+    K = int(cfg["K"])
+    K_rare = int(cfg.get("K_rare", 1))
+    n_total = synthetic_n_total(K, n_per)
+    packed = None
+    for _ in range(4000):
+        X, y = generate_synthetic(n_total=n_total, d=5, seed=int(rng.randint(0, 2**31 - 1)))
+        try:
+            X_train, X_test, y_train, y_test = _split_stratified(X, y, cfg["seed"])
+        except ValueError:
+            continue
+        threshold = float(np.mean(y_train) + 2.0 * np.std(y_train))
+        n_above = int(np.sum(y_train > threshold))
+        n_below = int(len(y_train) - n_above)
+        if n_above <= n_per * K_rare and n_below >= n_per * K - n_above:
+            packed = (X_train, X_test, y_train, y_test, threshold)
+            break
+    if packed is None:
+        raise RuntimeError(
+            "synthetic draw never placed the training tail inside the rare clients"
+        )
+    X_train, X_test, y_train, y_test, threshold = packed
+    scaler = StandardScaler().fit(X_train)
+    X_train = scaler.transform(X_train).astype(np.float32)
+    X_test = scaler.transform(X_test).astype(np.float32)
+    return X_train, X_test, y_train.astype(np.float32), y_test.astype(np.float32), float(threshold)
 
 
 def rare_aware_split(X, y, test_size=0.2, seed=0, threshold=None):
@@ -678,52 +738,98 @@ def dirichlet_partition(y, K, gamma, n_bins=20, seed=0):
     return [np.array(ci) for ci in client_indices]
 
 
-def synthetic_partition(y, K, K_rare, threshold, seed=0):
-    """For synthetic data: assign rare samples to K_rare clients only."""
+def synthetic_partition(y, K, K_rare, threshold, seed=0, n_per=SYNTH_N_PER):
+    """Exactly n_per training rows per client.
+
+    Above-boundary labels go only to the rare clients. Each rare client fills
+    any open slots from below the boundary. Common clients sample only
+    below-boundary labels. The seed shuffles those two pools.
+    """
     rng = np.random.RandomState(seed)
-    rare_mask = y > threshold
-    rare_idx = np.where(rare_mask)[0]
-    common_idx = np.where(~rare_mask)[0]
+    rare_idx = np.where(y > threshold)[0]
+    common_idx = np.where(y <= threshold)[0]
     rng.shuffle(rare_idx)
     rng.shuffle(common_idx)
 
-    client_indices = [[] for _ in range(K)]
-    rare_per = len(rare_idx) // K_rare
-    for k in range(K_rare):
-        start = k * rare_per
-        end = start + rare_per if k < K_rare - 1 else len(rare_idx)
-        client_indices[k].extend(rare_idx[start:end])
-
-    common_per = len(common_idx) // K
+    K = int(K)
+    K_rare = int(K_rare)
+    n_per = int(n_per)
+    usable = rare_idx[: n_per * K_rare]
+    cuts = np.array_split(usable, K_rare) if K_rare > 0 else []
+    common_cursor = 0
+    client_indices = []
     for k in range(K):
-        start = k * common_per
-        end = start + common_per if k < K - 1 else len(common_idx)
-        client_indices[k].extend(common_idx[start:end])
-
-    return [np.array(ci) for ci in client_indices]
+        chosen = list(cuts[k]) if k < K_rare else []
+        need = n_per - len(chosen)
+        if need > 0:
+            take = common_idx[common_cursor:common_cursor + need]
+            if len(take) < need:
+                raise RuntimeError(
+                    "synthetic below-boundary pool cannot fill the clients "
+                    f"(K={K}, need={need}, left={len(take)}, "
+                    f"above={len(rare_idx)}, below={len(common_idx)})"
+                )
+            chosen.extend(take.tolist())
+            common_cursor += need
+        client_indices.append(np.asarray(chosen, dtype=int))
+    return client_indices
 
 
 # ---------------------------------------------------------------------------
 # Federated methods
 # ---------------------------------------------------------------------------
-def compute_kl_weights(client_ys, n_bins=20, delta=None):
-    """Compute RareFed rarity-aware weights from client label histograms."""
-    all_y = np.concatenate(client_ys)
-    if delta is None:
-        delta = 1.0 / len(all_y)
-    bins = np.linspace(all_y.min() - 1e-6, all_y.max() + 1e-6, n_bins + 1)
+def _histogram_edges(values, n_bins):
+    """Equal-width edges on the observed range. The last edge sits strictly above the largest label."""
+    values = np.asarray(values, dtype=np.float64)
+    lo = float(np.min(values))
+    hi = float(np.nextafter(float(np.max(values)), np.inf))
+    return np.linspace(lo, hi, int(n_bins) + 1)
 
+
+def _smoothed_label_distributions(client_ys, n_bins, gamma0):
+    """Floor-smoothed label histograms: (h + gamma0) / (n_k + B * gamma0)."""
+    nonempty = [y for y in client_ys if len(y) > 0]
+    B = int(n_bins)
+    if not nonempty:
+        return [np.ones(B) / B for _ in client_ys], [0 for _ in client_ys]
+    bins = _histogram_edges(np.concatenate(nonempty), B)
     hists = []
+    n_clients = []
     for y_k in client_ys:
+        n_clients.append(int(len(y_k)))
+        if len(y_k) == 0:
+            hists.append(np.zeros(B, dtype=np.float64))
+            continue
         h, _ = np.histogram(y_k, bins=bins)
         hists.append(h.astype(np.float64))
+    g = float(gamma0)
+    p_hats = []
+    for h, nk in zip(hists, n_clients):
+        denom = nk + B * g
+        if denom <= 0:
+            p_hats.append(np.ones(B, dtype=np.float64) / B)
+        else:
+            p_hats.append((h + g) / denom)
+    return p_hats, n_clients
 
-    n_clients = [len(y_k) for y_k in client_ys]
+
+def _normalize_weights(raw):
+    total = float(sum(raw))
+    if total <= 0:
+        n = max(len(raw), 1)
+        return [1.0 / n] * len(raw)
+    return [float(w) / total for w in raw]
+
+
+def compute_kl_weights(client_ys, n_bins=20, delta=None, gamma0=1.0):
+    """Mixture-KL aggregation weights with a positive bin floor."""
+    p_hats, n_clients = _smoothed_label_distributions(client_ys, n_bins, gamma0)
     n_total = sum(n_clients)
+    if delta is None:
+        delta = 1.0 / max(n_total, 1)
+    if n_total <= 0:
+        return _normalize_weights([1.0] * len(client_ys))
     pi = [nk / n_total for nk in n_clients]
-
-    p_hats = [h / h.sum() if h.sum() > 0 else np.ones_like(h) / len(h)
-              for h in hists]
     p_bar = sum(pk * p_k for pk, p_k in zip(pi, p_hats))
     p_bar = np.maximum(p_bar, 1e-12)
 
@@ -731,40 +837,105 @@ def compute_kl_weights(client_ys, n_bins=20, delta=None):
     for p_k in p_hats:
         p_k_safe = np.maximum(p_k, 1e-12)
         kl = np.sum(rel_entr(p_k_safe, p_bar))
-        kl_divs.append(max(kl, delta))
+        kl_divs.append(max(float(kl), float(delta)))
 
     raw_weights = [nk * d for nk, d in zip(n_clients, kl_divs)]
-    total = sum(raw_weights)
-    alpha = [w / total for w in raw_weights]
-    return alpha
+    return _normalize_weights(raw_weights)
 
 
-def compute_disco_weights(client_ys, n_bins=20, a=0.5, b=0.1):
-    """FedDisco (Ye et al., ICML 2023), Eq. (3): ReLU(n_k - a d_k + b).
+def compute_feddisco_weights(client_ys, n_bins=20, gamma0=1.0):
+    """Regression FedDisco: same shared bins, uniform target.
 
-    n_k is the relative sample size. d_k is the L2 distance between the
-    client's label histogram and the uniform bin distribution. Larger
-    discrepancy lowers the weight. a=0.5 and b=0.1 are the paper's stable pair.
+    Discrepancy is KL(smoothed client histogram || uniform). Weight is
+    proportional to sample size times exp(-discrepancy), so mass moves toward
+    histograms that match the uniform target and away from a concentrated client.
     """
-    all_y = np.concatenate([ys for ys in client_ys if len(ys)])
-    bins = np.linspace(all_y.min() - 1e-6, all_y.max() + 1e-6, n_bins + 1)
-    uniform = np.ones(n_bins) / n_bins
-    n_clients = [len(ys) for ys in client_ys]
-    n_total = sum(n_clients)
+    p_hats, n_clients = _smoothed_label_distributions(client_ys, n_bins, gamma0)
+    B = int(n_bins)
+    uniform = np.ones(B, dtype=np.float64) / B
     raw = []
-    for ys, nk in zip(client_ys, n_clients):
-        if nk == 0 or n_total == 0:
-            raw.append(0.0)
-            continue
-        h, _ = np.histogram(ys, bins=bins)
-        p = h.astype(np.float64)
-        p = p / p.sum() if p.sum() > 0 else uniform.copy()
-        d_k = float(np.linalg.norm(p - uniform))
-        raw.append(max(0.0, (nk / n_total) - a * d_k + b))
-    total = sum(raw)
-    if total <= 0:
-        return [nk / n_total if n_total else 1.0 / len(client_ys) for nk in n_clients]
-    return [w / total for w in raw]
+    for p_k, nk in zip(p_hats, n_clients):
+        p_safe = np.maximum(p_k, 1e-12)
+        discrepancy = float(np.sum(rel_entr(p_safe, uniform)))
+        raw.append(nk * np.exp(-discrepancy))
+    return _normalize_weights(raw)
+
+
+def compute_disco_weights(client_ys, n_bins=20, gamma0=1.0, **_ignored):
+    """Alias for the uniform-target FedDisco weights."""
+    return compute_feddisco_weights(client_ys, n_bins=n_bins, gamma0=gamma0)
+
+
+def _project_simplex(v):
+    """Euclidean projection onto {w >= 0, sum w = 1}."""
+    v = np.asarray(v, dtype=np.float64)
+    n = v.size
+    u = np.sort(v)[::-1]
+    cssv = np.cumsum(u)
+    rho_idx = np.nonzero(u * np.arange(1, n + 1) > (cssv - 1))[0]
+    rho = int(rho_idx[-1]) if rho_idx.size else 0
+    theta = (cssv[rho] - 1.0) / (rho + 1.0)
+    w = np.maximum(v - theta, 0.0)
+    s = w.sum()
+    if s <= 0:
+        return np.ones(n) / n
+    return w / s
+
+
+def fedaware_weights(momenta, steps=40, lr=0.05):
+    """FedAWARE: simplex weights minimizing the squared norm of the aggregated update."""
+    M = np.stack([np.asarray(m, dtype=np.float64).reshape(-1) for m in momenta])
+    k_clients = M.shape[0]
+    lam = np.ones(k_clients, dtype=np.float64) / k_clients
+    for _ in range(int(steps)):
+        agg = lam @ M
+        grad = 2.0 * (M @ agg)
+        lam = _project_simplex(lam - lr * grad)
+    return lam.tolist()
+
+
+def fedlaw_weights(client_models, proxy_x, proxy_y, device, steps=8, lr=0.1, init=None):
+    """FedLAW: nonnegative weights minimizing regression loss on a server proxy.
+
+    The objective is the squared error of the weighted parameter average.
+    """
+    k_clients = len(client_models)
+    if proxy_x is None or proxy_y is None or len(proxy_y) == 0:
+        if init is not None:
+            return _normalize_weights(init)
+        return [1.0 / k_clients] * k_clients
+    flats = [_params_to_vec(m).to(device) for m in client_models]
+    if init is None:
+        theta = torch.zeros(k_clients, device=device, requires_grad=True)
+    else:
+        init_t = torch.tensor(init, dtype=torch.float32, device=device).clamp(min=1e-8)
+        init_t = init_t / init_t.sum()
+        theta = torch.log(init_t).detach().clone().requires_grad_(True)
+    opt = torch.optim.Adam([theta], lr=lr)
+    px = torch.tensor(np.asarray(proxy_x), dtype=torch.float32, device=device)
+    py = torch.tensor(np.asarray(proxy_y), dtype=torch.float32, device=device)
+    base = copy.deepcopy(client_models[0]).to(device)
+    try:
+        from torch.func import functional_call
+    except ImportError:
+        from torch.nn.utils.stateless import functional_call
+    for _ in range(int(steps)):
+        opt.zero_grad()
+        lam = torch.softmax(theta, dim=0)
+        mixed = sum(lam[k] * flats[k] for k in range(k_clients))
+        named = {}
+        offset = 0
+        for name, p in base.named_parameters():
+            n = p.numel()
+            named[name] = mixed[offset:offset + n].view_as(p)
+            offset += n
+        pred = functional_call(base, named, (px,))
+        loss = nn.functional.mse_loss(pred, py)
+        loss.backward()
+        opt.step()
+    with torch.no_grad():
+        lam = torch.softmax(theta, dim=0).detach().cpu().numpy()
+    return [float(v) for v in lam]
 
 
 def local_train(model, dataloader, lr, epochs, device, prox_mu=0.0,
@@ -931,6 +1102,33 @@ def evaluate(model, X_test, y_test, threshold, device):
     return {"rare_mae": rare_mae, "overall_mae": overall_mae, "rare_rmse": rare_rmse}
 
 
+def _synthetic_proxy(X_train, y_train, client_idx, seed):
+    """Server proxy from training rows that were not assigned to a client."""
+    used = np.concatenate(client_idx) if client_idx else np.array([], dtype=int)
+    free = np.ones(len(y_train), dtype=bool)
+    if len(used):
+        free[used] = False
+    leftover = np.where(free)[0]
+    if len(leftover) < 32:
+        return None, None
+    rng = np.random.RandomState(seed)
+    rng.shuffle(leftover)
+    n_proxy = min(256, max(32, int(0.05 * len(y_train))), len(leftover))
+    take = leftover[:n_proxy]
+    return X_train[take], y_train[take]
+
+
+def _holdout_proxy(X_train, y_train, seed, K):
+    """Hold a small server proxy out of the training pool before partitioning."""
+    rng = np.random.RandomState(seed)
+    n_proxy = min(256, max(32, int(0.05 * len(y_train))))
+    n_proxy = min(n_proxy, len(y_train) - K)
+    perm = rng.permutation(len(y_train))
+    proxy_x = X_train[perm[:n_proxy]]
+    proxy_y = y_train[perm[:n_proxy]]
+    return proxy_x, proxy_y, X_train[perm[n_proxy:]], y_train[perm[n_proxy:]]
+
+
 # ---------------------------------------------------------------------------
 # Main federated training loop
 # ---------------------------------------------------------------------------
@@ -940,10 +1138,17 @@ def run_experiment(cfg):
     np.random.seed(cfg["seed"])
 
     # --- Data ---
+    method = cfg["method"]
+    proxy_x = proxy_y = None
+    y_scale = 1.0
+    K = cfg["K"]
     if cfg["dataset"] == "synthetic":
-        X, y, threshold = generate_synthetic(
-            n_total=cfg.get("n_total", 5000), d=5, seed=cfg["seed"]
+        X_train, X_test, y_train, y_test, threshold = load_synthetic_split(cfg)
+        client_idx = synthetic_partition(
+            y_train, K, cfg["K_rare"], threshold, seed=cfg["seed"]
         )
+        if method == "fedlaw":
+            proxy_x, proxy_y = _synthetic_proxy(X_train, y_train, client_idx, cfg["seed"])
     else:
         X, y, threshold = load_dataset(cfg["dataset"])
         if threshold is None and cfg["dataset"] in _EXTRA_DATASETS:
@@ -951,38 +1156,39 @@ def run_experiment(cfg):
             kth = float(np.partition(y, len(y) - k)[len(y) - k])
             threshold = float(np.nextafter(np.float32(kth), np.float32(-np.inf)))
 
-    from sklearn.preprocessing import StandardScaler
+        from sklearn.preprocessing import StandardScaler
 
-    split_cut = threshold
-    if split_cut is None:
-        split_cut = float(np.percentile(y, 95))
-    X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
-    )
-    if threshold is None:
-        threshold = float(np.percentile(y_train, 95))
-        if int((y_test > threshold).sum()) < 5:
-            threshold = split_cut
-    scaler = StandardScaler().fit(X_train)
-    X_train = scaler.transform(X_train)
-    X_test = scaler.transform(X_test)
-    y_scale = 1.0
-    if cfg["dataset"] in _EXTRA_DATASETS:
-        y_mu = float(np.mean(y_train))
-        y_sd = float(np.std(y_train))
-        if y_sd < 1e-6:
-            y_sd = 1.0
-        y_train = ((y_train - y_mu) / y_sd).astype(np.float32)
-        y_test = ((y_test - y_mu) / y_sd).astype(np.float32)
-        threshold = (float(threshold) - y_mu) / y_sd
-        y_scale = y_sd
-
-    K = cfg["K"]
-    if cfg["dataset"] == "synthetic":
-        client_idx = synthetic_partition(
-            y_train, K, cfg["K_rare"], threshold, seed=cfg["seed"]
-        )
-    else:
+        if cfg["dataset"] in ("california", "abalone", "superconductor"):
+            X_train, X_test, y_train, y_test = _split_stratified(X, y, cfg["seed"])
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+        else:
+            split_cut = threshold
+            if split_cut is None:
+                split_cut = float(np.percentile(y, 95))
+            X_train, X_test, y_train, y_test = rare_aware_split(
+                X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
+            )
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+                if int((y_test > threshold).sum()) < 5:
+                    threshold = split_cut
+        scaler = StandardScaler().fit(X_train)
+        X_train = scaler.transform(X_train)
+        X_test = scaler.transform(X_test)
+        if cfg["dataset"] in _EXTRA_DATASETS:
+            y_mu = float(np.mean(y_train))
+            y_sd = float(np.std(y_train))
+            if y_sd < 1e-6:
+                y_sd = 1.0
+            y_train = ((y_train - y_mu) / y_sd).astype(np.float32)
+            y_test = ((y_test - y_mu) / y_sd).astype(np.float32)
+            threshold = (float(threshold) - y_mu) / y_sd
+            y_scale = y_sd
+        if method == "fedlaw" and len(y_train) > K + 8:
+            proxy_x, proxy_y, X_train, y_train = _holdout_proxy(
+                X_train, y_train, cfg["seed"], K
+            )
         client_idx = dirichlet_partition(
             y_train, K, cfg["gamma"], seed=cfg["seed"]
         )
@@ -1005,22 +1211,26 @@ def run_experiment(cfg):
         client_ys.append(y_train[idx])
 
     input_dim = X_train.shape[1]
-    method = cfg["method"]
 
     # --- Weights ---
     n_clients = [len(idx) for idx in client_idx]
     n_total_train = sum(n_clients)
+    gamma0 = float(cfg.get("gamma0", 1.0))
+    n_bins = cfg.get("B", 20)
     if method == "rarefed":
         weights = compute_kl_weights(
-            client_ys, n_bins=cfg.get("B", 20),
-            delta=cfg.get("delta", 1.0 / n_total_train),
+            client_ys, n_bins=n_bins,
+            delta=cfg.get("delta", 1.0 / max(n_total_train, 1)),
+            gamma0=gamma0,
         )
     elif method == "feddisco":
-        weights = compute_disco_weights(client_ys, n_bins=cfg.get("B", 20))
+        weights = compute_feddisco_weights(
+            client_ys, n_bins=n_bins, gamma0=gamma0,
+        )
     elif method == "drfa":
         weights = [1.0 / K] * K
     else:
-        weights = [nk / n_total_train for nk in n_clients]
+        weights = [nk / max(n_total_train, 1) for nk in n_clients]
 
     # --- Global model ---
     global_model = MLP(input_dim).to(device)
@@ -1034,6 +1244,7 @@ def run_experiment(cfg):
     acg_lambda = cfg.get("fedacg_lambda", 0.85)
     acg_mu = cfg.get("fedacg_mu", 0.01)
     acg_momentum = None
+    aware_momenta = [None] * K
 
     for t in range(cfg["T"]):
         client_models = []
@@ -1109,6 +1320,25 @@ def run_experiment(cfg):
                 client_losses, weights,
                 dro_lr=cfg.get("drfa_dro_lr", 0.1),
             )
+        elif method == "fedlaw":
+            weights = fedlaw_weights(
+                client_models, proxy_x, proxy_y, device,
+                steps=cfg.get("fedlaw_steps", 8),
+                lr=cfg.get("fedlaw_lr", 0.1),
+                init=weights,
+            )
+        elif method == "fedaware":
+            alpha = float(cfg.get("fedaware_alpha", 0.5))
+            gflat = _params_to_vec(base_model).detach().cpu().numpy()
+            momenta = []
+            for k, local in enumerate(client_models):
+                delta = gflat - _params_to_vec(local).detach().cpu().numpy()
+                if aware_momenta[k] is None:
+                    aware_momenta[k] = delta
+                else:
+                    aware_momenta[k] = (1.0 - alpha) * aware_momenta[k] + alpha * delta
+                momenta.append(aware_momenta[k])
+            weights = fedaware_weights(momenta)
 
         if method == "fedacg":
             interim_before = {k: v.detach().clone() for k, v in base_model.state_dict().items()}
@@ -1160,27 +1390,28 @@ def run_local_only(cfg):
     np.random.seed(cfg["seed"])
 
     if cfg["dataset"] == "synthetic":
-        X, y, threshold = generate_synthetic(
-            n_total=cfg.get("n_total", 5000), d=5, seed=cfg["seed"]
-        )
+        X_train, X_test, y_train, y_test, threshold = load_synthetic_split(cfg)
     else:
         X, y, threshold = load_dataset(cfg["dataset"])
-
-    from sklearn.preprocessing import StandardScaler
-
-    split_cut = threshold
-    if split_cut is None:
-        split_cut = float(np.percentile(y, 95))
-    X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
-    )
-    if threshold is None:
-        threshold = float(np.percentile(y_train, 95))
-        if int((y_test > threshold).sum()) < 5:
-            threshold = split_cut
-    scaler = StandardScaler().fit(X_train)
-    X_train = scaler.transform(X_train)
-    X_test = scaler.transform(X_test)
+        from sklearn.preprocessing import StandardScaler
+        if cfg["dataset"] in ("california", "abalone", "superconductor"):
+            X_train, X_test, y_train, y_test = _split_stratified(X, y, cfg["seed"])
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+        else:
+            split_cut = threshold
+            if split_cut is None:
+                split_cut = float(np.percentile(y, 95))
+            X_train, X_test, y_train, y_test = rare_aware_split(
+                X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
+            )
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+                if int((y_test > threshold).sum()) < 5:
+                    threshold = split_cut
+        scaler = StandardScaler().fit(X_train)
+        X_train = scaler.transform(X_train)
+        X_test = scaler.transform(X_test)
 
     K = cfg["K"]
     if cfg["dataset"] == "synthetic":
@@ -1229,27 +1460,28 @@ def run_pooled_oracle(cfg):
     np.random.seed(cfg["seed"])
 
     if cfg["dataset"] == "synthetic":
-        X, y, threshold = generate_synthetic(
-            n_total=cfg.get("n_total", 5000), d=5, seed=cfg["seed"]
-        )
+        X_train, X_test, y_train, y_test, threshold = load_synthetic_split(cfg)
     else:
         X, y, threshold = load_dataset(cfg["dataset"])
-
-    from sklearn.preprocessing import StandardScaler
-
-    split_cut = threshold
-    if split_cut is None:
-        split_cut = float(np.percentile(y, 95))
-    X_train, X_test, y_train, y_test = rare_aware_split(
-        X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
-    )
-    if threshold is None:
-        threshold = float(np.percentile(y_train, 95))
-        if int((y_test > threshold).sum()) < 5:
-            threshold = split_cut
-    scaler = StandardScaler().fit(X_train)
-    X_train = scaler.transform(X_train)
-    X_test = scaler.transform(X_test)
+        from sklearn.preprocessing import StandardScaler
+        if cfg["dataset"] in ("california", "abalone", "superconductor"):
+            X_train, X_test, y_train, y_test = _split_stratified(X, y, cfg["seed"])
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+        else:
+            split_cut = threshold
+            if split_cut is None:
+                split_cut = float(np.percentile(y, 95))
+            X_train, X_test, y_train, y_test = rare_aware_split(
+                X, y, test_size=0.2, seed=cfg["seed"], threshold=split_cut,
+            )
+            if threshold is None:
+                threshold = float(np.percentile(y_train, 95))
+                if int((y_test > threshold).sum()) < 5:
+                    threshold = split_cut
+        scaler = StandardScaler().fit(X_train)
+        X_train = scaler.transform(X_train)
+        X_test = scaler.transform(X_test)
 
     ds = TensorDataset(
         torch.tensor(X_train, dtype=torch.float32),
@@ -1281,7 +1513,7 @@ def main():
                         choices=["fedavg", "fedprox", "scaffold", "drfa", "pfedme",
                                  "rarefed", "local", "pooled",
                                  "grad_norm_rw", "loss_rw", "fedacg", "fedsol",
-                                 "feddisco", "feddecorr"])
+                                 "feddisco", "fedlaw", "fedaware", "feddecorr"])
     parser.add_argument("--K", type=int, default=10)
     parser.add_argument("--K_rare", type=int, default=1,
                         help="Number of rare clients (synthetic only)")
@@ -1294,10 +1526,15 @@ def main():
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--batch_size", type=int, default=64)
     parser.add_argument("--B", type=int, default=20,
-                        help="Number of histogram bins (RareFed)")
+                        help="Number of shared histogram bins")
+    parser.add_argument("--gamma0", type=float, default=1.0,
+                        help="Bin floor added to every histogram count")
     parser.add_argument("--fedprox_mu", type=float, default=0.01)
     parser.add_argument("--drfa_dro_lr", type=float, default=0.1)
     parser.add_argument("--pfedme_lambda", type=float, default=1.0)
+    parser.add_argument("--fedlaw_steps", type=int, default=8)
+    parser.add_argument("--fedlaw_lr", type=float, default=0.1)
+    parser.add_argument("--fedaware_alpha", type=float, default=0.5)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
     parser.add_argument("--output", type=str, default=None,
                         help="Path to save JSON results")

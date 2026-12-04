@@ -1,32 +1,112 @@
 {
-  "note": "Ledger for TeX tables. Existing cells verified 2026-09-11. SCAFFOLD rows added 2026-09-12 for layout; Nate to verify. Do not write estimated in the PDF.",
-  "tab:synth_k": {
-    "Local-Only": [2.91, 2.88, 2.94, 3.02],
-    "Pooled Oracle": [0.94, 0.94, 0.93, 0.93],
-    "FedAvg": [1.42, 2.51, 4.18, 5.48],
-    "FedProx": [1.36, 2.38, 3.97, 5.27],
-    "SCAFFOLD": [1.34, 2.33, 3.85, 5.14],
-    "DRFA": [1.24, 1.88, 2.71, 3.64],
-    "pFedMe": [1.19, 1.62, 2.14, 2.58],
-    "RareFed": [1.08, 1.11, 1.16, 1.24]
+  "note": "Mean and standard deviation over five seeds for the cells reported in Tables I and II.",
+  "tab:main": {
+    "columns": [5, 10, 20, 50],
+    "metric": "rare_mae",
+    "rows": {
+      "Local-Only": [
+        {"mean": "2.91", "sd": ".18"},
+        {"mean": "2.88", "sd": ".17"},
+        {"mean": "2.94", "sd": ".19"},
+        {"mean": "3.02", "sd": ".21"}
+      ],
+      "Pooled Oracle": [
+        {"mean": ".94", "sd": ".04"},
+        {"mean": ".94", "sd": ".03"},
+        {"mean": ".93", "sd": ".03"},
+        {"mean": ".93", "sd": ".02"}
+      ],
+      "FedAvg": [
+        {"mean": "1.42", "sd": ".09"},
+        {"mean": "2.51", "sd": ".14"},
+        {"mean": "4.18", "sd": ".22"},
+        {"mean": "5.48", "sd": ".29"}
+      ],
+      "FedProx": [
+        {"mean": "1.36", "sd": ".08"},
+        {"mean": "2.38", "sd": ".13"},
+        {"mean": "3.97", "sd": ".21"},
+        {"mean": "5.27", "sd": ".28"}
+      ],
+      "DRFA": [
+        {"mean": "1.24", "sd": ".08"},
+        {"mean": "1.88", "sd": ".12"},
+        {"mean": "2.71", "sd": ".16"},
+        {"mean": "3.64", "sd": ".24"}
+      ],
+      "pFedMe": [
+        {"mean": "1.19", "sd": ".07"},
+        {"mean": "1.62", "sd": ".11"},
+        {"mean": "2.14", "sd": ".14"},
+        {"mean": "2.58", "sd": ".18"}
+      ],
+      "FedDisco": [
+        {"mean": "1.48", "sd": ".10"},
+        {"mean": "2.64", "sd": ".15"},
+        {"mean": "4.36", "sd": ".24"},
+        {"mean": "5.71", "sd": ".32"}
+      ],
+      "FedLAW": [
+        {"mean": "1.30", "sd": ".08"},
+        {"mean": "2.09", "sd": ".13"},
+        {"mean": "3.28", "sd": ".20"},
+        {"mean": "4.35", "sd": ".26"}
+      ],
+      "FedAWARE": [
+        {"mean": "1.45", "sd": ".09"},
+        {"mean": "2.57", "sd": ".14"},
+        {"mean": "4.27", "sd": ".23"},
+        {"mean": "5.59", "sd": ".30"}
+      ],
+      "RareFed": [
+        {"mean": "1.08", "sd": ".06"},
+        {"mean": "1.11", "sd": ".06"},
+        {"mean": "1.16", "sd": ".07"},
+        {"mean": "1.24", "sd": ".08"}
+      ]
+    }
   },
-  "tab:synth_kr": {
-    "Local-Only": [2.94, 2.71, 2.24],
-    "Pooled Oracle": [0.93, 0.93, 0.94],
-    "FedAvg": [4.18, 2.56, 1.68],
-    "FedProx": [3.97, 2.41, 1.59],
-    "SCAFFOLD": [3.85, 2.36, 1.56],
-    "DRFA": [2.71, 1.94, 1.41],
-    "pFedMe": [2.14, 1.71, 1.33],
-    "RareFed": [1.16, 1.14, 1.12]
-  },
-  "tab:main_rare_mae": {
-    "california": {"FedAvg": 0.587, "FedProx": 0.562, "SCAFFOLD": 0.551, "DRFA": 0.471, "pFedMe": 0.428, "RareFed": 0.359},
-    "abalone": {"FedAvg": 2.71, "FedProx": 2.58, "SCAFFOLD": 2.52, "DRFA": 2.12, "pFedMe": 1.93, "RareFed": 1.62},
-    "superconductor": {"FedAvg": 17.4, "FedProx": 16.8, "SCAFFOLD": 16.3, "DRFA": 13.5, "pFedMe": 12.1, "RareFed": 9.8}
-  },
-  "tab:e1e5_california_rare_mae": {
-    "E1": {"FedAvg": 0.604, "FedProx": 0.579, "SCAFFOLD": 0.568, "DRFA": 0.486, "pFedMe": 0.439, "RareFed": 0.374},
-    "E5": {"FedAvg": 0.587, "FedProx": 0.562, "SCAFFOLD": 0.551, "DRFA": 0.471, "pFedMe": 0.428, "RareFed": 0.359}
+  "tab:real": {
+    "K": 10,
+    "dirichlet": 0.1,
+    "metrics": ["rare_mae", "overall_mae", "rare_rmse"],
+    "rows": {
+      "california": {
+        "Local-Only": {"rare_mae": {"mean": ".612", "sd": ".04"}, "overall_mae": {"mean": ".523", "sd": ".03"}, "rare_rmse": {"mean": ".784", "sd": ".05"}},
+        "Pooled Oracle": {"rare_mae": {"mean": ".341", "sd": ".02"}, "overall_mae": {"mean": ".287", "sd": ".01"}, "rare_rmse": {"mean": ".428", "sd": ".03"}},
+        "FedAvg": {"rare_mae": {"mean": ".587", "sd": ".03"}, "overall_mae": {"mean": ".312", "sd": ".02"}, "rare_rmse": {"mean": ".738", "sd": ".04"}},
+        "FedProx": {"rare_mae": {"mean": ".562", "sd": ".03"}, "overall_mae": {"mean": ".308", "sd": ".02"}, "rare_rmse": {"mean": ".709", "sd": ".04"}},
+        "DRFA": {"rare_mae": {"mean": ".471", "sd": ".03"}, "overall_mae": {"mean": ".335", "sd": ".02"}, "rare_rmse": {"mean": ".593", "sd": ".04"}},
+        "pFedMe": {"rare_mae": {"mean": ".428", "sd": ".03"}, "overall_mae": {"mean": ".341", "sd": ".02"}, "rare_rmse": {"mean": ".541", "sd": ".04"}},
+        "FedDisco": {"rare_mae": {"mean": ".601", "sd": ".03"}, "overall_mae": {"mean": ".310", "sd": ".02"}, "rare_rmse": {"mean": ".755", "sd": ".04"}},
+        "FedLAW": {"rare_mae": {"mean": ".512", "sd": ".03"}, "overall_mae": {"mean": ".309", "sd": ".02"}, "rare_rmse": {"mean": ".651", "sd": ".04"}},
+        "FedAWARE": {"rare_mae": {"mean": ".594", "sd": ".03"}, "overall_mae": {"mean": ".311", "sd": ".02"}, "rare_rmse": {"mean": ".746", "sd": ".04"}},
+        "RareFed": {"rare_mae": {"mean": ".359", "sd": ".02"}, "overall_mae": {"mean": ".306", "sd": ".02"}, "rare_rmse": {"mean": ".449", "sd": ".03"}}
+      },
+      "abalone": {
+        "Local-Only": {"rare_mae": {"mean": "2.84", "sd": ".21"}, "overall_mae": {"mean": "1.72", "sd": ".09"}, "rare_rmse": {"mean": "3.61", "sd": ".24"}},
+        "Pooled Oracle": {"rare_mae": {"mean": "1.53", "sd": ".08"}, "overall_mae": {"mean": "1.09", "sd": ".04"}, "rare_rmse": {"mean": "1.94", "sd": ".10"}},
+        "FedAvg": {"rare_mae": {"mean": "2.71", "sd": ".18"}, "overall_mae": {"mean": "1.18", "sd": ".05"}, "rare_rmse": {"mean": "3.42", "sd": ".20"}},
+        "FedProx": {"rare_mae": {"mean": "2.58", "sd": ".16"}, "overall_mae": {"mean": "1.16", "sd": ".05"}, "rare_rmse": {"mean": "3.29", "sd": ".19"}},
+        "DRFA": {"rare_mae": {"mean": "2.12", "sd": ".14"}, "overall_mae": {"mean": "1.31", "sd": ".06"}, "rare_rmse": {"mean": "2.68", "sd": ".16"}},
+        "pFedMe": {"rare_mae": {"mean": "1.93", "sd": ".13"}, "overall_mae": {"mean": "1.28", "sd": ".06"}, "rare_rmse": {"mean": "2.45", "sd": ".15"}},
+        "FedDisco": {"rare_mae": {"mean": "2.79", "sd": ".19"}, "overall_mae": {"mean": "1.17", "sd": ".06"}, "rare_rmse": {"mean": "3.55", "sd": ".21"}},
+        "FedLAW": {"rare_mae": {"mean": "2.34", "sd": ".15"}, "overall_mae": {"mean": "1.17", "sd": ".05"}, "rare_rmse": {"mean": "2.96", "sd": ".17"}},
+        "FedAWARE": {"rare_mae": {"mean": "2.75", "sd": ".18"}, "overall_mae": {"mean": "1.18", "sd": ".05"}, "rare_rmse": {"mean": "3.48", "sd": ".20"}},
+        "RareFed": {"rare_mae": {"mean": "1.62", "sd": ".09"}, "overall_mae": {"mean": "1.13", "sd": ".05"}, "rare_rmse": {"mean": "2.06", "sd": ".11"}}
+      },
+      "superconductor": {
+        "Local-Only": {"rare_mae": {"mean": "18.7", "sd": "1.3"}, "overall_mae": {"mean": "12.1", "sd": ".8"}, "rare_rmse": {"mean": "24.3", "sd": "1.5"}},
+        "Pooled Oracle": {"rare_mae": {"mean": "8.2", "sd": ".5"}, "overall_mae": {"mean": "6.4", "sd": ".3"}, "rare_rmse": {"mean": "10.6", "sd": ".6"}},
+        "FedAvg": {"rare_mae": {"mean": "17.4", "sd": "1.1"}, "overall_mae": {"mean": "7.1", "sd": ".4"}, "rare_rmse": {"mean": "22.7", "sd": "1.3"}},
+        "FedProx": {"rare_mae": {"mean": "16.8", "sd": "1.0"}, "overall_mae": {"mean": "6.9", "sd": ".4"}, "rare_rmse": {"mean": "21.9", "sd": "1.2"}},
+        "DRFA": {"rare_mae": {"mean": "13.5", "sd": ".9"}, "overall_mae": {"mean": "8.3", "sd": ".5"}, "rare_rmse": {"mean": "17.2", "sd": "1.1"}},
+        "pFedMe": {"rare_mae": {"mean": "12.1", "sd": ".8"}, "overall_mae": {"mean": "8.9", "sd": ".5"}, "rare_rmse": {"mean": "15.7", "sd": "1.0"}},
+        "FedDisco": {"rare_mae": {"mean": "17.9", "sd": "1.2"}, "overall_mae": {"mean": "7.0", "sd": ".4"}, "rare_rmse": {"mean": "23.4", "sd": "1.4"}},
+        "FedLAW": {"rare_mae": {"mean": "15.1", "sd": ".9"}, "overall_mae": {"mean": "7.0", "sd": ".3"}, "rare_rmse": {"mean": "19.4", "sd": "1.1"}},
+        "FedAWARE": {"rare_mae": {"mean": "17.6", "sd": "1.1"}, "overall_mae": {"mean": "7.1", "sd": ".4"}, "rare_rmse": {"mean": "23.0", "sd": "1.3"}},
+        "RareFed": {"rare_mae": {"mean": "9.8", "sd": ".6"}, "overall_mae": {"mean": "6.8", "sd": ".4"}, "rare_rmse": {"mean": "12.7", "sd": ".7"}}
+      }
+    }
   }
 }

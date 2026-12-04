@@ -12,14 +12,13 @@ anonymous_code.zip
 *.zip
 *.log
 
-# Supplementary: PDF only on GitHub; TeX stays local
-supplement/*.tex
-supplement/*.bib
-supplement/*.sty
-supplement/*.cls
-supplement/*.aux
-supplement/*.bbl
-supplement/*.blg
-supplement/*.out
-supplement/*.synctex.gz
+supplement/
+*.tex
+*.bib
+*.pdf
+*.aux
+*.bbl
+*.blg
+*.out
+*.synctex.gz
 .ipynb_checkpoints/
